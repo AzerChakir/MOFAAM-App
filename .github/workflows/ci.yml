@@ -13,9 +13,8 @@ concurrency:
 permissions:
   contents: read
 
-# Checkout uses the ref name, not the event's commit id: this repo uses
-# SHA-256 object ids, and the merge-commit id in pull_request events
-# doesn't exist on the server, so fetching by id fails.
+# Check out with plain git, not actions/checkout: this repo uses SHA-256
+# object ids, which actions/checkout can't fetch (it creates a SHA-1 repo).
 
 jobs:
   # Detect which parts of the repo exist yet, so jobs skip cleanly until code lands.
@@ -27,9 +26,17 @@ jobs:
       extension: ${{ steps.d.outputs.extension }}
       integration: ${{ steps.d.outputs.integration }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref }}
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - id: d
         run: |
           echo "rust=$([ -f Cargo.toml ] || [ -f rust/Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -42,9 +49,17 @@ jobs:
     if: needs.detect.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref }}
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -64,9 +79,17 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref }}
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -87,9 +110,17 @@ jobs:
       run:
         working-directory: browser-extension
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref }}
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - uses: actions/setup-node@v5
         with:
           node-version: lts/*
@@ -105,9 +136,17 @@ jobs:
     if: needs.detect.outputs.integration == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref }}
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install system deps
