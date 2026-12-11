@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Enforcement integration tests (milestone 2): DNS filter + nftables.
+# Enforcement integration tests (milestones 2 and 3): DNS filter, nftables,
+# categories, SafeSearch, DoH blocking and the blocked-site IP set.
 #
 # Needs root and CHANGES THE MACHINE'S FIREWALL while it runs. Run it only
 # on a disposable machine: the CI runner, a VM or a throwaway container
@@ -31,6 +32,9 @@ WORK="$(mktemp -d)"
 SOCK="$WORK/mofaam.sock"
 DB="$WORK/mofaam.db"
 LOG="$WORK/daemon.log"
+LISTS="$WORK/lists"
+mkdir -p "$LISTS"
+printf '0.0.0.0 adult-test.invalid-mofaam.example\n' >"$LISTS/adult.txt"
 DAEMON_PID=""
 # A public resolver queried directly: proves that DNS sent anywhere on
 # port 53 goes through the filter, not only the system resolver.
@@ -57,7 +61,7 @@ start_daemon() {
   # A daemon killed with -9 leaves its socket file behind. Remove it so the
   # wait below sees the new daemon's socket, not the stale one.
   rm -f "$SOCK"
-  "$BIN/mofaamd" --socket "$SOCK" --db "$DB" >>"$LOG" 2>&1 &
+  "$BIN/mofaamd" --socket "$SOCK" --db "$DB" --lists-dir "$LISTS" >>"$LOG" 2>&1 &
   DAEMON_PID=$!
   for _ in $(seq 50); do [[ -S "$SOCK" ]] && return; sleep 0.1; done
   fail "daemon did not start"
@@ -78,6 +82,10 @@ dq() { dig +short +time=3 +tries=2 "$@" | tail -1; }
 dstatus() { dig +time=3 +tries=2 "$@" | grep -o 'status: [A-Z]*'; }
 is_real_ip() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$1" != "0.0.0.0" ]]; }
 dot_open() { timeout 4 bash -c "</dev/tcp/$PUBLIC/853" 2>/dev/null; }
+tcp_open() { timeout 4 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
+set_has() { nft list set inet mofaam "$1" 2>/dev/null | grep -q "$2"; }
+# The first address in a blocked-site set, or nothing.
+learned_ip() { nft list set inet mofaam blocked4 2>/dev/null | grep -Eo '([0-9]+\.){3}[0-9]+' | head -1 || true; }
 
 echo "1. Baseline, no session"
 nft delete table inet mofaam 2>/dev/null || true
@@ -87,6 +95,8 @@ sleep 1.5
 is_real_ip "$(dq @$PUBLIC example.com)" && pass "DNS works" || fail "no DNS before the test; check the runner network"
 DOT_BEFORE=no; dot_open && DOT_BEFORE=yes
 echo "      (port 853 reachable before the session: $DOT_BEFORE)"
+DOH_BEFORE=no; tcp_open "$PUBLIC" 443 && DOH_BEFORE=yes
+echo "      (DoH $PUBLIC:443 reachable before the session: $DOH_BEFORE)"
 
 echo "2. Session blocks example.org and its subdomains"
 ctl start --blocklist Web --minutes 15 --block example.org >/dev/null
@@ -121,6 +131,29 @@ wait_table yes && pass "table back after restart" || fail "no table after restar
 [[ "$(dq @$PUBLIC example.org)" == "0.0.0.0" ]] && pass "still blocked after restart" || fail "not blocked after restart"
 ctl stop >/dev/null
 wait_table no || fail "table still there"
+
+echo "6. DoH blocking, blocked-site IP set and SafeSearch (M3)"
+ctl start --blocklist Protect --minutes 15 --block wikipedia.org --category adult >/dev/null
+wait_table yes || fail "table not added"
+set_has doh4 "1.1.1.1" && pass "DoH address set loaded" || fail "doh4 set"
+if [[ $DOH_BEFORE == yes ]]; then
+  ! tcp_open "$PUBLIC" 443 && pass "HTTPS to a DoH server rejected" || fail "DoH $PUBLIC:443 still open"
+fi
+[[ "$(dq @$PUBLIC dns.google)" == "0.0.0.0" ]] && pass "DoH server name blocked" || fail "dns.google: $(dq @$PUBLIC dns.google)"
+[[ "$(dq @$PUBLIC adult-test.invalid-mofaam.example)" == "0.0.0.0" ]] && pass "adult category blocked" || fail "category"
+[[ "$(dig +short +time=3 +tries=2 @$PUBLIC www.google.com | head -1)" == "forcesafesearch.google.com." ]] \
+  && pass "Google SafeSearch CNAME" || fail "safesearch: $(dig +short @$PUBLIC www.google.com)"
+[[ "$(dig +short +time=3 +tries=2 @$PUBLIC www.youtube.com | head -1)" == "restrict.youtube.com." ]] \
+  && pass "YouTube restricted mode CNAME" || fail "youtube"
+# The rule domain is looked up as soon as the sets exist.
+IP=""
+for _ in $(seq 50); do IP="$(learned_ip)"; [[ -n "$IP" ]] && break; sleep 0.2; done
+[[ -n "$IP" ]] && pass "blocked site's address learned ($IP)" || fail "blocked4 set stayed empty"
+! tcp_open "$IP" 443 && pass "a browser that remembered $IP can't connect" || fail "$IP:443 still reachable"
+ctl stop >/dev/null
+wait_table no && pass "everything removed after the session" || fail "table still there"
+if [[ $DOH_BEFORE == yes ]]; then tcp_open "$PUBLIC" 443 && pass "DoH reachable again" || fail "DoH still blocked"; fi
+tcp_open "$IP" 443 && pass "$IP reachable again" || fail "$IP still blocked"
 
 echo
 echo "All $PASS checks passed."

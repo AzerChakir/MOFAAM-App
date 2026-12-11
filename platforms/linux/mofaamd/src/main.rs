@@ -3,10 +3,13 @@
 //! Hosts the session manager, owns the database and answers IPC on a Unix
 //! socket. Milestone 2 adds website blocking: a local DNS filter and an
 //! nftables table that redirects all DNS to it during a session.
+//! Milestone 3 adds category lists, SafeSearch, DoH blocking and the
+//! blocked-site IP set.
 
 mod daemon;
 mod dns;
 mod enforce;
+mod lists;
 mod nft;
 mod peer;
 
@@ -43,7 +46,8 @@ const SAVE_EVERY_S: u64 = 5;
 const MAX_LINE: u64 = 64 * 1024;
 
 const USAGE: &str = "\
-Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]... [--no-nft]
+Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]...
+               [--lists-dir DIR] [--no-nft]
        mofaamd --recover [--db PATH]
 
   --socket PATH    Unix socket to listen on (default /run/mofaam.sock)
@@ -51,6 +55,8 @@ Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]... [
   --dns-port N     Port of the local DNS filter on 127.0.0.1 and ::1 (default 5390)
   --upstream ADDR  DNS server to forward to, e.g. 1.1.1.1 or 10.0.0.1:53.
                    Repeatable. Default: the system's servers from resolv.conf.
+  --lists-dir DIR  Category lists, one <category>.txt each
+                   (default /var/lib/mofaam/categories)
   --no-nft         Development: run the DNS filter without the nftables
                    redirect. Needs no root and changes nothing on the system.
   --recover        Root recovery: end every running session, including
@@ -63,6 +69,7 @@ struct Args {
     dns_port: u16,
     upstreams: Vec<SocketAddr>,
     no_nft: bool,
+    lists_dir: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -73,6 +80,7 @@ fn parse_args() -> Result<Args, String> {
         dns_port: DEFAULT_DNS_PORT,
         upstreams: Vec::new(),
         no_nft: false,
+        lists_dir: lists::DEFAULT_DIR.into(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -81,6 +89,7 @@ fn parse_args() -> Result<Args, String> {
             "--db" => args.db = it.next().ok_or("--db needs a path")?.into(),
             "--recover" => args.recover = true,
             "--no-nft" => args.no_nft = true,
+            "--lists-dir" => args.lists_dir = it.next().ok_or("--lists-dir needs a folder")?.into(),
             "--dns-port" => {
                 args.dns_port = it
                     .next()
@@ -181,6 +190,7 @@ fn serve(args: &Args) -> Result<(), String> {
     // can exist. Enforcement::sync checks it again before applying.
     let fixed = (!args.upstreams.is_empty()).then(|| args.upstreams.clone());
     let filter = Arc::new(Filter::new(Upstreams::new(fixed), !args.no_nft));
+    lists::watch(args.lists_dir.clone(), Arc::clone(&filter.categories));
     filter.start(args.dns_port)?;
     let nft = if args.no_nft {
         log("--no-nft: DNS filter only, no redirect");

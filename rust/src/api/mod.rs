@@ -85,6 +85,10 @@ pub struct StartSessionParams {
     /// also blocks its subdomains (R1). Adding only makes things stricter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub block_domains: Vec<String>,
+    /// Categories to add to the blocklist, such as `adult` (R4). The adult
+    /// category also turns on SafeSearch (R6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_categories: Vec<String>,
 }
 
 /// Params for `stop_session` and `request_emergency_exit`.
