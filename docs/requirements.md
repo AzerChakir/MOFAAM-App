@@ -22,9 +22,9 @@ MOFAAM helps people focus and protects them from harmful digital habits (adult c
 - **R1** Block domains, including all subdomains (`reddit.com` blocks `old.reddit.com`).
 - **R2** Block URL patterns in the browser (`youtube.com/shorts/*`).
 - **R3** Block desktop apps (native, Flatpak, Snap), recognized by executable path and hash, not by name.
-- **R4** Block categories from maintained blocklists: adult, social media, gaming, gambling. **[REVIEW]** Which categories ship in v1?
+- **R4** Block categories from maintained blocklists. v1 ships `adult`, `gambling` and `social` (StevenBlack/hosts, MIT), updated weekly. Gaming waits for a maintained list. **[REVIEW]** Confirm the three categories.
 - **R5** Exceptions inside a blocklist (block `youtube.com` except `youtube.com/watch?v=<lecture>`).
-- **R6** Force SafeSearch on Google, Bing and YouTube while adult blocking is on.
+- **R6** Force SafeSearch on Google, Bing, YouTube and DuckDuckGo while the adult category is blocked. **[REVIEW]** Other search engines (Yandex, Brave Search, Startpage) can't be forced: block them with the adult category?
 
 ### Blocklists and sessions
 - **R7** The user creates named blocklists, for example "Deep Work" or "Social".
@@ -71,3 +71,7 @@ MOFAAM helps people focus and protects them from harmful digital habits (adult c
 | 2026-12-11 | Blocked names answer `0.0.0.0` / `::` for A/AAAA, NXDOMAIN for other types | Connections fail at once instead of timing out |
 | 2026-12-11 | Upstream DNS comes from systemd-resolved's upstream file, else resolv.conf without loopback entries | Forwarding to a local resolver would loop through the redirect |
 | 2026-12-11 | DNS filter port 5390, not 5353 | 5353 is mDNS (Avahi) |
+| 2026-12-11 | Category lists come from StevenBlack/hosts "-only" lists, downloaded by `mofaam-update-lists` (curl, weekly timer), not by the daemon | Keeps TLS and downloads out of the root daemon; a bad download keeps the old list |
+| 2026-12-11 | SafeSearch through DNS CNAMEs (`forcesafesearch.google.com`, `strict.bing.com`, `restrict.youtube.com`, `safe.duckduckgo.com`); HTTPS records of those names answered empty | The engines' own documented method; works in every browser |
+| 2026-12-11 | During any blocklist: DoH server names blocked, HTTPS (TCP/UDP 443) to known DoH IPs rejected | Closes the "DoH set by hand" L1 gap for the providers browsers offer |
+| 2026-12-11 | Blocked-site IP set: addresses learned from DNS, rejected for 5 min; an address seen for an allowed name is never blocked | Closes the DNS-cache gap without breaking other sites on shared CDNs |
