@@ -82,7 +82,7 @@ dot_open() { timeout 4 bash -c "</dev/tcp/$PUBLIC/853" 2>/dev/null; }
 tcp_open() { timeout 4 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
 set_has() { nft list set inet mofaam "$1" 2>/dev/null | grep -q "$2"; }
 # The first address in a blocked-site set, or nothing.
-learned_ip() { nft list set inet mofaam blocked4 2>/dev/null | grep -Eo '([0-9]+\.){3}[0-9]+' | head -1; }
+learned_ip() { nft list set inet mofaam blocked4 2>/dev/null | grep -Eo '([0-9]+\.){3}[0-9]+' | head -1 || true; }
 
 echo "1. Baseline, no session"
 nft delete table inet mofaam 2>/dev/null || true
