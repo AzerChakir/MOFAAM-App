@@ -156,4 +156,4 @@ jobs:
       - name: Install system deps
         run: sudo apt-get update && sudo apt-get install -y nftables dnsutils
       - name: Run integration tests (root, disposable runner)
-        run: sudo env "PATH=$PATH" MOFAAM_ALLOW_INTEGRATION=1 platforms/linux/tests/integration.sh
+        run: sudo env "PATH=$PATH" "CARGO_HOME=$CARGO_HOME" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" MOFAAM_ALLOW_INTEGRATION=1 platforms/linux/tests/integration.sh
