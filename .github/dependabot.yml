@@ -4,15 +4,21 @@ updates:
     directory: /
     schedule: { interval: weekly }
     commit-message: { prefix: "ci" }
+    ignore:
+      # This repo uses SHA-256 object ids; actions/checkout can't fetch it,
+      # so workflows check out with plain git. Don't propose checkout bumps.
+      - dependency-name: "actions/checkout"
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: weekly }
     commit-message: { prefix: "build(deps)" }
-  - package-ecosystem: pub
-    directory: /app
-    schedule: { interval: weekly }
-    commit-message: { prefix: "build(deps)" }
-  - package-ecosystem: npm
-    directory: /browser-extension
-    schedule: { interval: weekly }
-    commit-message: { prefix: "build(deps)" }
+  # Enable these once the folders have code (the manifests don't exist yet,
+  # so Dependabot would fail every week):
+  # - package-ecosystem: pub
+  #   directory: /app
+  #   schedule: { interval: weekly }
+  #   commit-message: { prefix: "build(deps)" }
+  # - package-ecosystem: npm
+  #   directory: /browser-extension
+  #   schedule: { interval: weekly }
+  #   commit-message: { prefix: "build(deps)" }

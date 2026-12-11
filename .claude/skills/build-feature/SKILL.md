@@ -5,7 +5,8 @@ description: Use when implementing any MOFAAM feature or milestone, from a new r
 
 # Build a MOFAAM feature
 
-1. **Read the docs that matter for this feature.**
+0. **Start from `docs/PROGRESS.md`** (already loaded). Don't re-explore the codebase to find the state.
+1. **Read only the docs, or doc sections, that matter for this feature.**
    - `docs/requirements.md`: find the requirement or decision this feature serves. If none exists, stop and ask whether to add one.
    - `docs/architecture.md`: find which layer owns the work (Flutter UI, Rust core, Linux adapter, extension) and how it talks to the other layers.
    - `docs/platform-limitations.md`: check what the target OS allows and which bypasses are already accepted.
@@ -18,4 +19,5 @@ description: Use when implementing any MOFAAM feature or milestone, from a new r
 5. **Finish:**
    - Run the `bypass-review` skill if the feature blocks anything.
    - Run the `update-docs` skill if a decision, module or limitation changed.
+   - Update `docs/PROGRESS.md` (keep it under about 60 lines, as a snapshot, not a log): move the milestone to Done (one line), set the current milestone, branch and next step, add any decisions made in code that the docs don't cover yet, and list known issues. Commit it with the feature (`docs: update progress`).
    - Summarize what was built and how to test it, in plain words.

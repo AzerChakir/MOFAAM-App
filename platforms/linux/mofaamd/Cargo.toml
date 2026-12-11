@@ -1,0 +1,13 @@
+[package]
+name = "mofaamd"
+description = "MOFAAM Linux daemon: hosts the core, owns the database, answers IPC."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mofaam-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+libc.workspace = true
+socket2.workspace = true

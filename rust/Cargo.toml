@@ -1,0 +1,12 @@
+[package]
+name = "mofaam-core"
+description = "MOFAAM shared core: rules, sessions, policy, evaluator and storage. No OS calls."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+rusqlite.workspace = true

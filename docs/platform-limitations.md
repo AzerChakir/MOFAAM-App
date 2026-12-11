@@ -1,6 +1,6 @@
 # MOFAAM Platform Limitations and Threat Model
 
-> Status: draft for review, 2026-12-11. Lines marked **[REVIEW]** need your decision.
+> Status: draft for review, 2026-12-11. Lines marked **Approved** need your decision.
 
 ## 1. The honest limit
 On a device where the protected person is an admin (root or sudo), **no software can make blocking impossible to undo.** MOFAAM's goal there is friction: undoing a block should be slow, technical and deliberate, so a weak moment passes. Real enforcement is only possible when the protected person is not an admin. That is the supervision use case, or a trusted friend keeping the admin password.
@@ -17,7 +17,9 @@ On a device where the protected person is an admin (root or sudo), **no software
 
 | Area | Limitation | Consequence or mitigation |
 | --- | --- | --- |
-| Root | sudo can stop or edit anything | Friction plus self-healing. The optional sudo-removal mode (R19) is the only strong answer. |
+| Root | sudo can stop or edit anything, including `sudo mofaamd --recover` and editing `/var/lib/mofaam/mofaam.db` | Friction plus self-healing. Recovery is logged as a `recovery` event. The optional sudo-removal mode (R19) is the only strong answer. |
+| Friction text | The challenge can be copied and pasted in a terminal (`mofaamctl`) | The Flutter UI must show it as non-selectable text and refuse paste. The CLI is a developer tool. |
+| Suspend | The monotonic clock stops during suspend | Not a bypass: suspended time doesn't count, so the session lasts longer. |
 | HTTPS | Network layers can't see paths, only the domain | URL patterns need the browser extension |
 | ECH | Encrypted Client Hello hides SNI | Don't rely on SNI inspection; DNS and IP blocking come first |
 | DoH inside apps | An app can ship its own DoH with hard-coded IPs | Keep a DoH IP blocklist (it can't be complete). Block those apps if needed. |
@@ -27,6 +29,10 @@ On a device where the protected person is an admin (root or sudo), **no software
 | Distros | Assumes systemd and nftables | Ubuntu and Debian first. Others are unsupported in v1. **[REVIEW]** Fedora too? |
 | Packaging | Flatpak and Snap can't install root services | .deb (and later .rpm) only |
 | Containers and VMs | Apps inside a VM or container use their own network stack | Accepted (L3) |
+| Killing the daemon | Root can `kill -9` `mofaamd` or its `nft` child; the owned table goes with it (by design, N3) | L2, slowed: the daemon re-applies within 5 s after its child dies, systemd `Restart=always` restarts the daemon (M6/M7). `nft flush ruleset` and `nft delete table` can't remove the owned table |
+| Browser DoH set by hand | A user can turn on DoH in browser settings; only Firefox's automatic DoH is stopped by the canary | **L1 gap until M3/M4** (DoH IP set and browser policies). Must be closed before v1 |
+| DNS caches | A browser or resolver may keep a cached answer for a site looked up just before the session (often up to 1 min) | Accepted, short. M3 IP sets close it |
+| Forwarded traffic | The redirect is on the output hook; traffic routed through this machine (VMs, Docker) isn't redirected | Accepted (L3), same as containers and VMs |
 | Other devices | Phone, another PC | Out of scope until mobile and supervision exist |
 
 ## 4. Later platforms (notes)

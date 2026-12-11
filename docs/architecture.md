@@ -1,6 +1,6 @@
 # MOFAAM Architecture
 
-> Status: draft for review, 2026-12-11. Lines marked **[REVIEW]** need your decision.
+> Status: draft for review, 2026-12-11. Lines marked **Approved** need your decision.
 
 ## 1. Overview
 
@@ -68,8 +68,8 @@ Rules for the core:
 | `rule` | id, blocklist_id, target_type (`domain`, `url_pattern`, `app`, `category`), value, exception (bool) |
 | `app_identity` | rule_id, exe_path, sha256, flatpak_id / snap_name |
 | `schedule` | id, blocklist_id, days_mask, start_time, end_time, lock_level |
-| `session` | id, blocklist_id, started_at, ends_at, lock_level, state, elapsed_monotonic_s |
-| `event` | id, ts, kind (`blocked_site`, `blocked_app`, `tamper_detected`, `emergency_exit`), target_hash, count |
+| `session` | id, blocklist_id, started_at, ends_at, duration_s, lock_level, state, elapsed_monotonic_s, exit_requested_at_s |
+| `event` | id, ts, kind (`blocked_site`, `blocked_app`, `tamper_detected`, `emergency_exit`, `recovery`), target_hash, count |
 | `settings` | key, value |
 
 - On Linux the database is at `/var/lib/mofaam/mofaam.db`, owned by root, mode 0600.
@@ -90,7 +90,9 @@ Rules for the core:
 
 - `Active` (lock level Off or Friction): the user can stop it. Friction asks them to type random text first.
 - `Locked`: only the end time or the emergency exit can end it. It survives reboot.
-- Elapsed time is counted on a monotonic clock and saved every minute, so changing the wall clock doesn't skip time.
+- Elapsed time is counted on a monotonic clock and saved every 5 seconds, so changing the wall clock doesn't skip time. `ends_at` is for display only. The monotonic clock pauses during suspend, which can only make a session last longer.
+- The emergency-exit delay is counted on the same clock (`exit_requested_at_s`), so it also survives reboot and clock changes.
+- Session states in the database: `active`, `locked`, `emergency_exit_pending` (running), and `completed`, `stopped`, `emergency_exited`, `recovered` (ended). Only one session runs at a time.
 
 ## 6. Linux runtime (v1)
 
@@ -99,7 +101,7 @@ Rules for the core:
  ┌─────────────┐  Unix socket JSON  │ ┌──────────────────────────────────┐
  │ Flutter UI  │ ───────────────────┼▶│ mofaamd                          │
  └─────────────┘  /run/mofaam.sock  │ │  ├─ Rust core                    │
- ┌─────────────┐  native messaging  │ │  ├─ DNS filter (127.0.0.1:5353)  │
+ ┌─────────────┐  native messaging  │ │  ├─ DNS filter (127.0.0.1:5390)  │
  │ Extension   │ ───────────────────┼▶│  ├─ nftables manager             │
  └─────────────┘                    │ │  ├─ process watcher (proc conn.) │
                                     │ │  ├─ browser policy writer        │
@@ -110,15 +112,19 @@ Rules for the core:
 ### 6.1 IPC
 - Unix socket `/run/mofaam.sock`, newline-delimited JSON, `{ "id", "method", "params" }`.
 - The daemon identifies the caller with `SO_PEERCRED` (uid, pid).
-- Methods: `status`, `list_blocklists`, `upsert_rule`, `start_session`, `stop_session`, `request_emergency_exit`, `stats`.
+- Methods: `status`, `list_blocklists`, `upsert_rule`, `start_session`, `stop_session`, `request_emergency_exit`, `stats`. Milestone 1 implements `status`, `start_session`, `stop_session` and `request_emergency_exit`. Protocol types live in `rust/src/api/`.
+- Responses are `{ "id", "result" }` or `{ "id", "error": { "code", "message" } }`. `start_session` creates the named blocklist if it doesn't exist. Its optional `block_domains` list adds domain rules first (always allowed: it only adds blocks). CLI: `mofaamctl start ... --block DOMAIN`.
+- Challenges: `stop_session` (Friction) and `request_emergency_exit` return `{ "outcome": "challenge", "text" }`; the client calls again with `params.response`. The emergency exit first returns `{ "outcome": "waiting", "remaining_s" }` until the delay is over.
+- CLI client: `mofaamctl` (`platforms/linux/mofaamctl/`).
+- Root recovery (N4): `sudo mofaamd --recover` ends every running session, including locked ones, and logs a `recovery` event. A running daemon notices within 5 seconds.
 - `stop_session` and rule edits are refused while a session is `Locked`. Adding rules is always allowed, because it only makes things stricter.
 - **[REVIEW]** The extension talks to the daemon through a small native-messaging host binary, or only reads the policy. Suggested: native messaging, so blocked attempts get counted.
 
 ### 6.2 Enforcers
 | Enforcer | Mechanism | Notes |
 | --- | --- | --- |
-| DNS filter | Local resolver. Blocked domain → 0.0.0.0 / NXDOMAIN; SafeSearch CNAMEs; canary `use-application-dns.net` → NXDOMAIN; forwards others to upstream | Category lists are loaded from files and refreshed weekly |
-| nftables manager | One `inet mofaam` table. Redirect port 53 → filter; drop port 853; drop DoH IP set; drop IP set of blocked domains (filled from DNS answers, with timeout) | IPv4 and IPv6 |
+| DNS filter | Local resolver on `127.0.0.1:5390` and `[::1]:5390` (UDP and TCP; not 5353, which is mDNS). Blocked domain and subdomains → `0.0.0.0` (A) / `::` (AAAA) / NXDOMAIN (other types), TTL 10 s; SafeSearch CNAMEs (M3); canary `use-application-dns.net` → NXDOMAIN at all times; forwards others unchanged to upstream. Verdict: `engine::dns_verdict` in the core | Upstream = `/run/systemd/resolve/resolv.conf`, else `/etc/resolv.conf`, loopback entries skipped (they would loop), re-read every 10 s; `--upstream` overrides. Forwarded packets carry mark `0x4d4f` so the redirect skips them. Category lists (M3) are loaded from files and refreshed weekly |
+| nftables manager | One `inet mofaam` table with `flags owner`. Marked packets pass; redirect output UDP/TCP port 53 → filter; drop port 853; drop DoH IP set (M3); drop IP set of blocked domains (M3, filled from DNS answers, with timeout) | IPv4 and IPv6. On while any blocklist applies (a session or an always-on list). Owned by a long-lived `nft -i` child of `mofaamd`: see 6.3 |
 | Process watcher | Netlink proc connector exec events → match `app_identity` → SIGKILL + notify UI | v2: fanotify `FAN_OPEN_EXEC_PERM` to deny before start |
 | Browser policy writer | Writes managed policy JSON for Chrome, Chromium, Brave and Firefox: force-install the extension, disable DoH, disable incognito during sessions | Restores the files if they are changed |
 
@@ -126,6 +132,8 @@ Rules for the core:
 1. The systemd unit `mofaamd.service` is ordered `Before=network-pre.target`, with `Restart=always`.
 2. On start: open the database → restore the session state → apply the policy → start the enforcers.
 3. Every 5 seconds: each enforcer's `verify()` checks rules, files and DNS, re-applies anything that drifted, and logs a `tamper_detected` event.
+4. Crash safety (N3): the DNS filter starts before any redirect, and the redirect is only applied after the filter answers a self-check (the canary). While the redirect is on, the daemon checks the filter every 5 s and removes the redirect if it stops answering. The `inet mofaam` table has the nftables `owner` flag: the kernel deletes it when its owner's netlink socket closes. The owner is an `nft -i` child reading from a pipe held by `mofaamd`, so if the daemon dies (even `kill -9`) the pipe closes, `nft` exits and DNS goes back to normal. Owned tables also can't be deleted by other processes, and `nft flush ruleset` skips them. Needs kernel 5.12+ and nft 1.0+ (Ubuntu 22.04+, Debian 12+). At startup a leftover plain `mofaam` table is deleted.
+5. Development: `mofaamd --no-nft --dns-port N --upstream ADDR` runs the filter alone, as a normal user (`dev-run.sh`). `integration.sh` tests the real redirect as root, in CI or a container only.
 
 ## 7. Packaging (Linux)
 - A `.deb` installs the daemon binary, systemd unit, Flutter app bundle, native-messaging host manifest and default blocklists.

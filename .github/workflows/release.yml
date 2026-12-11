@@ -26,7 +26,17 @@ jobs:
     if: needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - name: Check out (SHA-256 repo)
+        working-directory: ${{ github.workspace }}
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
+          git checkout -q --detach refs/remotes/origin/ci
       - name: Check packaging script exists
         id: pkg
         run: echo "ok=$([ -x platforms/linux/build-deb.sh ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
