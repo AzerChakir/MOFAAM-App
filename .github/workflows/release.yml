@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  # Reads conventional commits on main, keeps a "release PR" with the next version
+  # and CHANGELOG up to date. Merging that PR creates the tag + GitHub release.
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+        # config: release-please-config.json + .release-please-manifest.json
+
+  build-deb:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check packaging script exists
+        id: pkg
+        run: echo "ok=$([ -x platforms/linux/build-deb.sh ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.pkg.outputs.ok == 'true'
+      - uses: subosito/flutter-action@v2
+        if: steps.pkg.outputs.ok == 'true'
+        with:
+          channel: stable
+      - name: Build .deb
+        if: steps.pkg.outputs.ok == 'true'
+        run: platforms/linux/build-deb.sh
+      - name: Attach to release
+        if: steps.pkg.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release-please.outputs.tag }}" dist/*.deb

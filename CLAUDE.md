@@ -50,6 +50,12 @@ I'm directing the work and I don't want to learn every technology in depth. So:
 - Explain new concepts in one or two sentences, not a lecture.
 - Keep changes small enough to test in one go.
 
+## Git and CI
+
+- Follow the `git-workflow` skill: branch per milestone, Conventional Commits, PR to `main`, squash merge.
+- CI (`.github/workflows/ci.yml`) runs Rust fmt/clippy/test, Flutter analyze/test and extension checks. Enforcement integration tests go in `platforms/linux/tests/integration.sh` (run as root on the disposable CI runner).
+- Releases are automated by release-please. The `.deb` is built by `platforms/linux/build-deb.sh` (to be written in milestone 7).
+
 ## Safety rules
 
 - Never run commands that change the system's firewall, DNS, hosts file, systemd services, sudoers or browser policies on my machine. Write the code and scripts, then test them in a VM or a container. A mistake here can cut off my network or lock me out.

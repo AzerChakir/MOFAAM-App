@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Never push directly to main: work on a branch and open a PR.
+while read -r _ _ remote_ref _; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "✗ Direct push to main is blocked. Push a branch and open a PR."
+    echo "  (override once with: git push --no-verify)"
+    exit 1
+  fi
+done
+exit 0

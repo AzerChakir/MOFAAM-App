@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Detect which parts of the repo exist yet, so jobs skip cleanly until code lands.
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.d.outputs.rust }}
+      flutter: ${{ steps.d.outputs.flutter }}
+      extension: ${{ steps.d.outputs.extension }}
+      integration: ${{ steps.d.outputs.integration }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: d
+        run: |
+          echo "rust=$([ -f Cargo.toml ] || [ -f rust/Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "flutter=$([ -f app/pubspec.yaml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "extension=$([ -f browser-extension/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "integration=$([ -x platforms/linux/tests/integration.sh ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  rust:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+
+  flutter:
+    needs: detect
+    if: needs.detect.outputs.flutter == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Format
+        run: dart format --output=none --set-exit-if-changed .
+      - name: Analyze
+        run: flutter analyze
+      - name: Test
+        run: flutter test
+
+  extension:
+    needs: detect
+    if: needs.detect.outputs.extension == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: browser-extension
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+      - run: npm ci
+      - run: npm run lint --if-present
+      - run: npm test --if-present
+      - run: npm run build --if-present
+
+  # Enforcement tests need root + nftables. The GitHub runner is a throwaway VM,
+  # so it is a safe place to run them (never on a developer's machine).
+  linux-integration:
+    needs: [detect, rust]
+    if: needs.detect.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y nftables dnsutils
+      - name: Run integration tests (root, disposable runner)
+        run: sudo -E env "PATH=$PATH" platforms/linux/tests/integration.sh
