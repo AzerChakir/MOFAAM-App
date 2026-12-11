@@ -55,7 +55,7 @@ impl Daemon {
             storage,
             sessions,
             wall: SystemClock::new(),
-            rng: StdRng::from_entropy(),
+            rng: StdRng::from_rng(&mut rand::rng()),
             enforce,
             applied: None,
             policy_built: false,
