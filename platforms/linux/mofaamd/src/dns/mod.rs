@@ -1,19 +1,27 @@
 //! Local DNS filter (architecture 6.2). Listens on 127.0.0.1 and ::1; the
 //! nftables redirect sends every port 53 query here during a session.
 //! Blocked names get 0.0.0.0 / ::, the Firefox DoH canary gets NXDOMAIN,
-//! everything else goes unchanged to the real upstream servers.
+//! search engines get a CNAME to their SafeSearch server while the adult
+//! category is on (R6), everything else goes unchanged to the real
+//! upstream servers.
+//!
+//! While the nftables table is on, the filter also learns the real
+//! addresses of blocked sites for the blocked-site IP set (see
+//! `mofaam_core::engine::iplearn`). It only collects the changes; the
+//! enforcement loop sends them to nftables.
 
 pub mod packet;
 pub mod upstream;
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use mofaam_core::domain::Policy;
-use mofaam_core::engine::{dns_verdict, DnsVerdict, NoCategories, DOH_CANARY};
+use mofaam_core::engine::doh::is_doh_domain;
+use mofaam_core::engine::{dns_verdict, CategoryLists, DnsVerdict, IpLearner, DOH_CANARY};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
 use crate::daemon::log;
@@ -30,9 +38,22 @@ const UDP_BUF: usize = 4096;
 /// Queries handled at the same time; more are dropped and the client retries.
 const MAX_INFLIGHT: usize = 256;
 
+/// A change to the blocked-site IP set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpChange {
+    Add(IpAddr),
+    Remove(IpAddr),
+}
+
 pub struct Filter {
     pub policy: Arc<RwLock<Policy>>,
+    pub categories: Arc<RwLock<CategoryLists>>,
     upstreams: Upstreams,
+    /// On while the nftables table (and so the IP sets) exists.
+    learning: AtomicBool,
+    learner: Mutex<IpLearner>,
+    ip_changes: Mutex<Vec<IpChange>>,
+    started: Instant,
     /// Off in development (`--no-nft`): marking needs CAP_NET_ADMIN, and
     /// without a redirect there is no loop to avoid.
     mark: bool,
@@ -43,7 +64,12 @@ impl Filter {
     pub fn new(upstreams: Upstreams, mark: bool) -> Self {
         Self {
             policy: Arc::new(RwLock::new(Policy::default())),
+            categories: Arc::new(RwLock::new(CategoryLists::default())),
             upstreams,
+            learning: AtomicBool::new(false),
+            learner: Mutex::new(IpLearner::default()),
+            ip_changes: Mutex::new(Vec::new()),
+            started: Instant::now(),
             mark,
             inflight: AtomicUsize::new(0),
         }
@@ -72,6 +98,121 @@ impl Filter {
         let f = Arc::clone(self);
         std::thread::spawn(move || f.serve_tcp(tcp));
         Ok(())
+    }
+
+    /// Turns IP learning on or off. Either way the learned addresses are
+    /// forgotten: the sets are new (empty) or gone.
+    pub fn set_learning(&self, on: bool) {
+        self.learning.store(on, Ordering::Relaxed);
+        lock(&self.learner).reset_blocked();
+        lock(&self.ip_changes).clear();
+    }
+
+    /// The blocklists changed: unblock the addresses learned for the old
+    /// ones. The new ones are learned again as they are looked up.
+    pub fn forget_learned(&self) {
+        let removed = lock(&self.learner).drain_blocked(self.now());
+        lock(&self.ip_changes).extend(removed.into_iter().map(IpChange::Remove));
+    }
+
+    /// The IP set changes collected since the last call.
+    pub fn take_ip_changes(&self) -> Vec<IpChange> {
+        std::mem::take(&mut *lock(&self.ip_changes))
+    }
+
+    /// Looks up blocked names ahead of time, so a browser that remembered
+    /// their address from before the session is cut off too.
+    pub fn learn_hosts(self: &Arc<Self>, hosts: Vec<String>) {
+        if !self.learning.load(Ordering::Relaxed) || hosts.is_empty() {
+            return;
+        }
+        let f = Arc::clone(self);
+        std::thread::spawn(move || {
+            for h in hosts {
+                if lock(&f.learner).needs_lookup(&h, f.now()) {
+                    f.learn(&h);
+                }
+            }
+        });
+    }
+
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_secs()
+    }
+
+    /// Looks up a blocked name's real addresses and queues them for the set.
+    fn learn(&self, host: &str) {
+        let mut ips = Vec::new();
+        for t in [packet::TYPE_A, packet::TYPE_AAAA] {
+            if let Some(a) = self.lookup(host, t) {
+                ips.extend(packet::answer_ips(&a));
+            }
+        }
+        if !self.learning.load(Ordering::Relaxed) {
+            return;
+        }
+        let add = lock(&self.learner).on_blocked_answer(&ips, self.now());
+        lock(&self.ip_changes).extend(add.into_iter().map(IpChange::Add));
+    }
+
+    /// Queues the learning of a blocked name in the background.
+    fn learn_later(self: &Arc<Self>, host: &str) {
+        if !self.learning.load(Ordering::Relaxed) || is_doh_domain(host) {
+            return;
+        }
+        if !lock(&self.learner).needs_lookup(host, self.now()) {
+            return;
+        }
+        if self.inflight.fetch_add(1, Ordering::Relaxed) >= MAX_INFLIGHT {
+            self.inflight.fetch_sub(1, Ordering::Relaxed);
+            return;
+        }
+        let (f, host) = (Arc::clone(self), host.to_string());
+        std::thread::spawn(move || {
+            f.learn(&host);
+            f.inflight.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+
+    /// An allowed answer: its addresses must stay reachable.
+    fn note_allowed(&self, answer: &[u8]) {
+        if !self.learning.load(Ordering::Relaxed) {
+            return;
+        }
+        let ips = packet::answer_ips(answer);
+        if ips.is_empty() {
+            return;
+        }
+        let remove = lock(&self.learner).on_allowed_answer(&ips, self.now());
+        if !remove.is_empty() {
+            lock(&self.ip_changes).extend(remove.into_iter().map(IpChange::Remove));
+        }
+    }
+
+    /// Sends our own query upstream. Returns the answer, if any server gave one.
+    fn lookup(&self, name: &str, qtype: u16) -> Option<Vec<u8>> {
+        let msg = packet::build_query(name, qtype);
+        self.upstreams
+            .get()
+            .into_iter()
+            .find_map(|server| self.forward_udp(&msg, server).ok())
+    }
+
+    /// The CNAME answer that sends a search engine to its SafeSearch server.
+    fn safe_search(&self, msg: &[u8], q: &Question, target: &str) -> Vec<u8> {
+        if q.qtype != packet::TYPE_A && q.qtype != packet::TYPE_AAAA {
+            // HTTPS and other records could carry the real addresses.
+            return packet::nodata(msg, q);
+        }
+        let Some(answer) = self.lookup(target, q.qtype) else {
+            return packet::servfail(msg, q);
+        };
+        let records: Vec<(u32, Vec<u8>)> = packet::answer_records(&answer)
+            .into_iter()
+            .filter(|r| r.rtype == q.qtype)
+            .map(|r| (r.ttl, r.rdata))
+            .collect();
+        packet::cname_answer(msg, q, target, &records)
     }
 
     fn serve_udp(self: Arc<Self>, sock: UdpSocket) {
@@ -116,7 +257,7 @@ impl Filter {
         }
     }
 
-    fn serve_tcp_conn(&self, mut s: TcpStream) {
+    fn serve_tcp_conn(self: &Arc<Self>, mut s: TcpStream) {
         let _ = s.set_read_timeout(Some(TCP_IDLE));
         while let Some(msg) = read_framed(&mut s) {
             let Some(answer) = self.resolve(&msg, true) else {
@@ -129,18 +270,27 @@ impl Filter {
     }
 
     /// The answer to one query, or `None` to stay silent.
-    fn resolve(&self, msg: &[u8], tcp: bool) -> Option<Vec<u8>> {
+    fn resolve(self: &Arc<Self>, msg: &[u8], tcp: bool) -> Option<Vec<u8>> {
         let Some(q) = packet::parse_query(msg) else {
             return packet::formerr(msg);
         };
         let verdict = {
             let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
-            dns_verdict(&policy, &q.name, &NoCategories)
+            let cats = self.categories.read().unwrap_or_else(|p| p.into_inner());
+            dns_verdict(&policy, &q.name, &*cats)
         };
         match verdict {
-            DnsVerdict::Block => Some(packet::blocked_answer(msg, &q)),
+            DnsVerdict::Block => {
+                self.learn_later(&q.name);
+                Some(packet::blocked_answer(msg, &q))
+            }
             DnsVerdict::Canary => Some(packet::nxdomain(msg, &q)),
-            DnsVerdict::Forward => Some(self.forward(msg, &q, tcp)),
+            DnsVerdict::SafeSearch(target) => Some(self.safe_search(msg, &q, target)),
+            DnsVerdict::Forward => {
+                let answer = self.forward(msg, &q, tcp);
+                self.note_allowed(&answer);
+                Some(answer)
+            }
         }
     }
 
@@ -198,6 +348,11 @@ impl Filter {
     }
 }
 
+/// A poisoned lock only means another thread panicked; the data is fine.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// DNS over TCP: each message has a 2-byte length in front.
 fn read_framed(s: &mut TcpStream) -> Option<Vec<u8>> {
     let mut len = [0u8; 2];
@@ -229,15 +384,7 @@ pub fn self_check(port: u16) -> bool {
 }
 
 fn canary_query() -> Vec<u8> {
-    let id: u16 = rand::random();
-    let mut m = id.to_be_bytes().to_vec();
-    m.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
-    for label in DOH_CANARY.split('.') {
-        m.push(label.len() as u8);
-        m.extend_from_slice(label.as_bytes());
-    }
-    m.extend_from_slice(&[0, 0, 1, 0, 1]);
-    m
+    packet::build_query(DOH_CANARY, packet::TYPE_A)
 }
 
 #[cfg(test)]
