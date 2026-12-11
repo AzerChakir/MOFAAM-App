@@ -1,0 +1,264 @@
+//! Request handling. The core decides; this file only translates between
+//! IPC messages, the session manager and storage.
+
+use mofaam_core::api::{
+    codes, methods, ApiError, ChallengeParams, ChallengeResult, Request, Response, SessionStatus,
+    StartSessionParams, StatusResult,
+};
+use mofaam_core::clock::{Clock, SystemClock};
+use mofaam_core::domain::session::{
+    EmergencyOutcome, SessionConfig, SessionError, SessionManager, StopOutcome,
+};
+use mofaam_core::domain::{BlocklistKind, Session};
+use mofaam_core::storage::{EventKind, Storage, StorageError};
+use mofaam_core::text::format_duration;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::peer::Peer;
+
+pub struct Daemon {
+    storage: Storage,
+    sessions: SessionManager<SystemClock>,
+    wall: SystemClock,
+    rng: StdRng,
+}
+
+impl Daemon {
+    pub fn new(storage: Storage, cfg: SessionConfig) -> Result<Self, StorageError> {
+        let mut sessions = SessionManager::new(SystemClock::new(), cfg);
+        if let Some(s) = storage.running_session()? {
+            log(&format!(
+                "restored session {} ({}, {} left)",
+                s.id.unwrap_or_default(),
+                s.lock_level.as_str(),
+                format_duration(s.remaining_s())
+            ));
+            sessions.restore(s);
+        }
+        Ok(Self {
+            storage,
+            sessions,
+            wall: SystemClock::new(),
+            rng: StdRng::from_entropy(),
+        })
+    }
+
+    /// Counts time and saves a session that just completed.
+    pub fn tick(&mut self) {
+        if let Some(done) = self.sessions.tick() {
+            log(&format!(
+                "session {} completed",
+                done.id.unwrap_or_default()
+            ));
+            self.save(&done);
+        }
+    }
+
+    /// Saves the running session's progress. If the database says it was
+    /// ended elsewhere (root recovery command), the daemon lets it go.
+    pub fn persist(&mut self) {
+        let Some(s) = self.sessions.current().cloned() else {
+            return;
+        };
+        if !self.save(&s) {
+            log("session was ended outside the daemon (recovery command); dropping it");
+            self.sessions.forget();
+        }
+    }
+
+    fn save(&self, s: &Session) -> bool {
+        match self.storage.save_session(s) {
+            Ok(still_running) => still_running,
+            Err(e) => {
+                // Keep the session in memory; the next save retries.
+                log(&format!("could not save session: {e}"));
+                true
+            }
+        }
+    }
+
+    pub fn handle(&mut self, req: Request, peer: Peer) -> Response {
+        self.tick();
+        let result = match req.method.as_str() {
+            methods::STATUS => self.status(),
+            methods::START_SESSION => params(&req).and_then(|p| self.start(p, peer)),
+            methods::STOP_SESSION => params(&req).and_then(|p| self.stop(p, peer)),
+            methods::REQUEST_EMERGENCY_EXIT => {
+                params(&req).and_then(|p| self.emergency_exit(p, peer))
+            }
+            other => Err(ApiError::new(
+                codes::UNKNOWN_METHOD,
+                format!("Unknown method \"{other}\"."),
+            )),
+        };
+        Response::from_result(req.id, result)
+    }
+
+    fn status(&self) -> Result<Value, ApiError> {
+        let session = match self.sessions.current() {
+            None => None,
+            Some(s) => Some(SessionStatus {
+                id: s.id.unwrap_or_default(),
+                blocklist: self
+                    .storage
+                    .blocklist_name(s.blocklist_id)
+                    .map_err(internal)?,
+                lock_level: s.lock_level,
+                state: s.state.as_str().to_string(),
+                elapsed_s: s.elapsed_s,
+                remaining_s: s.remaining_s(),
+                ends_at: s.ends_at(),
+                emergency_exit_wait_s: self.sessions.emergency_wait_s(),
+            }),
+        };
+        to_value(StatusResult { session })
+    }
+
+    fn start(&mut self, p: StartSessionParams, peer: Peer) -> Result<Value, ApiError> {
+        let name = p.blocklist.trim();
+        if name.is_empty() {
+            return Err(ApiError::new(
+                codes::INVALID_PARAMS,
+                "Choose a blocklist name.",
+            ));
+        }
+        let duration_s = p.duration_minutes.saturating_mul(60);
+        let blocklist_id = self
+            .storage
+            .ensure_blocklist(name, BlocklistKind::Session)
+            .map_err(internal)?;
+        let session = self
+            .sessions
+            .start(blocklist_id, duration_s, p.lock_level)
+            .map_err(session_error)?;
+        match self.storage.insert_session(&session) {
+            Ok(id) => self.sessions.set_id(id),
+            Err(e) => {
+                self.sessions.forget();
+                return Err(internal(e));
+            }
+        }
+        log(&format!(
+            "uid {} (pid {}) started a {} session on \"{name}\" for {}",
+            peer.uid,
+            peer.pid,
+            p.lock_level.as_str(),
+            format_duration(duration_s)
+        ));
+        self.status()
+    }
+
+    fn stop(&mut self, p: ChallengeParams, peer: Peer) -> Result<Value, ApiError> {
+        match self
+            .sessions
+            .stop(p.response.as_deref(), &mut self.rng)
+            .map_err(session_error)?
+        {
+            StopOutcome::ChallengeRequired(text) => to_value(ChallengeResult::Challenge { text }),
+            StopOutcome::Stopped(s) => {
+                self.save(&s);
+                log(&format!(
+                    "uid {} stopped session {}",
+                    peer.uid,
+                    s.id.unwrap_or_default()
+                ));
+                to_value(ChallengeResult::Ended)
+            }
+        }
+    }
+
+    fn emergency_exit(&mut self, p: ChallengeParams, peer: Peer) -> Result<Value, ApiError> {
+        let out = self
+            .sessions
+            .emergency_exit(p.response.as_deref(), &mut self.rng)
+            .map_err(session_error)?;
+        // The pending state and its start time must survive a restart.
+        self.persist();
+        match out {
+            EmergencyOutcome::Waiting { remaining_s } => {
+                to_value(ChallengeResult::Waiting { remaining_s })
+            }
+            EmergencyOutcome::ChallengeRequired(text) => {
+                to_value(ChallengeResult::Challenge { text })
+            }
+            EmergencyOutcome::Exited(s) => {
+                self.save(&s);
+                if let Err(e) =
+                    self.storage
+                        .record_event(self.wall.wall_unix(), EventKind::EmergencyExit, None)
+                {
+                    log(&format!("could not record emergency exit: {e}"));
+                }
+                log(&format!(
+                    "uid {} used the emergency exit on session {}",
+                    peer.uid,
+                    s.id.unwrap_or_default()
+                ));
+                to_value(ChallengeResult::Ended)
+            }
+        }
+    }
+}
+
+fn params<T: DeserializeOwned>(req: &Request) -> Result<T, ApiError> {
+    let p = if req.params.is_null() {
+        Value::Object(Default::default())
+    } else {
+        req.params.clone()
+    };
+    serde_json::from_value(p)
+        .map_err(|e| ApiError::new(codes::INVALID_PARAMS, format!("Invalid params: {e}")))
+}
+
+fn to_value<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
+    serde_json::to_value(v).map_err(|e| internal(e.to_string()))
+}
+
+fn internal(e: impl std::fmt::Display) -> ApiError {
+    log(&format!("internal error: {e}"));
+    ApiError::new(
+        codes::INTERNAL,
+        "Something went wrong inside MOFAAM. Blocking continues.",
+    )
+}
+
+/// Supportive wording for every refusal.
+fn session_error(e: SessionError) -> ApiError {
+    match e {
+        SessionError::AlreadyRunning => ApiError::new(
+            codes::ALREADY_RUNNING,
+            "A session is already running. Let it finish first.",
+        ),
+        SessionError::NoSession => ApiError::new(codes::NO_SESSION, "No session is running."),
+        SessionError::InvalidDuration { min_s, max_s } => ApiError::new(
+            codes::INVALID_PARAMS,
+            format!(
+                "A session lasts between {} and {}.",
+                format_duration(min_s),
+                format_duration(max_s)
+            ),
+        ),
+        SessionError::Locked { remaining_s } => ApiError::new(
+            codes::LOCKED,
+            format!(
+                "You chose to protect this time. The session ends in {}.",
+                format_duration(remaining_s)
+            ),
+        ),
+        SessionError::NotLocked => ApiError::new(
+            codes::NOT_LOCKED,
+            "The emergency exit is only for locked sessions. This one can be stopped normally.",
+        ),
+        SessionError::WrongChallenge => ApiError::new(
+            codes::WRONG_CHALLENGE,
+            "The text didn't match. The session keeps running.",
+        ),
+    }
+}
+
+pub fn log(msg: &str) {
+    eprintln!("mofaamd: {msg}");
+}

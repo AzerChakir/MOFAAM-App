@@ -1,0 +1,9 @@
+[package]
+name = "mofaamctl"
+description = "Small command-line client for mofaamd."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mofaam-core.workspace = true
+serde_json.workspace = true
