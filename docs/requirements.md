@@ -67,3 +67,7 @@ MOFAAM helps people focus and protects them from harmful digital habits (adult c
 | 2026-12-11 | Linux enforcement runs in a root daemon; UI is unprivileged | Closing the UI must not end blocking |
 | 2026-12-11 | Ship as .deb, not Flatpak or Snap | Sandboxed packages can't install a root service |
 | 2026-12-11 | Detect apps with the proc connector in v1, fanotify in v2 | Simpler first; stronger later |
+| 2026-12-11 | nftables table uses the `owner` flag, held by an `nft -i` child of the daemon | The kernel removes the redirect when the daemon dies, so a crash never breaks DNS (N3) |
+| 2026-12-11 | Blocked names answer `0.0.0.0` / `::` for A/AAAA, NXDOMAIN for other types | Connections fail at once instead of timing out |
+| 2026-12-11 | Upstream DNS comes from systemd-resolved's upstream file, else resolv.conf without loopback entries | Forwarding to a local resolver would loop through the redirect |
+| 2026-12-11 | DNS filter port 5390, not 5353 | 5353 is mDNS (Avahi) |

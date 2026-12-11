@@ -29,6 +29,10 @@ On a device where the protected person is an admin (root or sudo), **no software
 | Distros | Assumes systemd and nftables | Ubuntu and Debian first. Others are unsupported in v1. **[REVIEW]** Fedora too? |
 | Packaging | Flatpak and Snap can't install root services | .deb (and later .rpm) only |
 | Containers and VMs | Apps inside a VM or container use their own network stack | Accepted (L3) |
+| Killing the daemon | Root can `kill -9` `mofaamd` or its `nft` child; the owned table goes with it (by design, N3) | L2, slowed: the daemon re-applies within 5 s after its child dies, systemd `Restart=always` restarts the daemon (M6/M7). `nft flush ruleset` and `nft delete table` can't remove the owned table |
+| Browser DoH set by hand | A user can turn on DoH in browser settings; only Firefox's automatic DoH is stopped by the canary | **L1 gap until M3/M4** (DoH IP set and browser policies). Must be closed before v1 |
+| DNS caches | A browser or resolver may keep a cached answer for a site looked up just before the session (often up to 1 min) | Accepted, short. M3 IP sets close it |
+| Forwarded traffic | The redirect is on the output hook; traffic routed through this machine (VMs, Docker) isn't redirected | Accepted (L3), same as containers and VMs |
 | Other devices | Phone, another PC | Out of scope until mobile and supervision exist |
 
 ## 4. Later platforms (notes)
