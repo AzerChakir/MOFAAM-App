@@ -26,7 +26,7 @@ jobs:
     if: needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check packaging script exists
         id: pkg
         run: echo "ok=$([ -x platforms/linux/build-deb.sh ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
