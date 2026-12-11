@@ -81,6 +81,10 @@ pub struct StartSessionParams {
     pub blocklist: String,
     pub duration_minutes: u64,
     pub lock_level: LockLevel,
+    /// Domains to add to the blocklist before the session starts. Each one
+    /// also blocks its subdomains (R1). Adding only makes things stricter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_domains: Vec<String>,
 }
 
 /// Params for `stop_session` and `request_emergency_exit`.

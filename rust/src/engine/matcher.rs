@@ -7,6 +7,23 @@ pub fn normalize_host(host: &str) -> String {
     host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
+/// Checks and normalizes a domain typed by the user, e.g. `Reddit.com.`
+/// becomes `reddit.com`. Returns `None` for anything that isn't a hostname.
+pub fn valid_domain(input: &str) -> Option<String> {
+    let d = normalize_host(input);
+    let ok = !d.is_empty()
+        && d.len() <= 253
+        && d.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    ok.then_some(d)
+}
+
 /// `reddit.com` matches `reddit.com` and `old.reddit.com`, but not
 /// `notreddit.com` (R1).
 pub fn domain_matches(rule_domain: &str, host: &str) -> bool {
@@ -95,6 +112,26 @@ pub fn app_matches(rule: &AppIdentity, app: &AppIdentity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_domains() {
+        assert_eq!(
+            valid_domain(" Example.ORG. ").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(valid_domain("a-b.c_d.io").as_deref(), Some("a-b.c_d.io"));
+        for bad in [
+            "",
+            ".",
+            "a..b",
+            "-a.com",
+            "a b.com",
+            "http://x.com",
+            "x.com/path",
+        ] {
+            assert_eq!(valid_domain(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn domain_includes_subdomains() {
