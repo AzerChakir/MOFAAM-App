@@ -24,6 +24,8 @@ jobs:
       integration: ${{ steps.d.outputs.integration }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: d
         run: |
           echo "rust=$([ -f Cargo.toml ] || [ -f rust/Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
