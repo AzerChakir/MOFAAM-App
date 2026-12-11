@@ -1,0 +1,88 @@
+# ---------- OS / editors ----------
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+*.iml
+.vscode/*
+!.vscode/.gitkeep
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+
+# ---------- Claude Code ----------
+# Shared project config (CLAUDE.md, .claude/settings.json, .claude/skills/) IS committed.
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ---------- Secrets ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+key.properties
+
+# ---------- Rust ----------
+/rust/target/
+**/target/
+**/*.rs.bk
+# Cargo.lock is committed (the project ships binaries)
+
+# ---------- Flutter / Dart ----------
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+app/linux/flutter/ephemeral/
+app/windows/flutter/ephemeral/
+app/macos/Flutter/ephemeral/
+app/ios/Flutter/ephemeral/
+app/ios/Pods/
+app/macos/Pods/
+**/generated_plugin_registrant.*
+coverage/
+*.g.dart.tmp
+
+# ---------- Android ----------
+.gradle/
+local.properties
+captures/
+*.apk
+*.aab
+platforms/android/**/build/
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+
+# ---------- Browser extension ----------
+browser-extension/node_modules/
+browser-extension/dist/
+browser-extension/*.zip
+browser-extension/*.xpi
+browser-extension/*.crx
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---------- Linux packaging ----------
+*.deb
+*.rpm
+platforms/linux/debian/.debhelper/
+platforms/linux/debian/mofaam/
+platforms/linux/debian/*.substvars
+platforms/linux/debian/files
+
+# ---------- Local data / test artifacts ----------
+*.db
+*.db-journal
+*.sqlite
+*.log
+/tmp/

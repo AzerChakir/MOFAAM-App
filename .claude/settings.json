@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(sudo:*)",
+      "Bash(nft:*)",
+      "Bash(iptables:*)",
+      "Bash(systemctl:*)",
+      "Bash(chattr:*)"
+    ]
+  }
+}
