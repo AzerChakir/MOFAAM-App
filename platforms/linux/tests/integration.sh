@@ -54,6 +54,9 @@ fail() {
 }
 
 start_daemon() {
+  # A daemon killed with -9 leaves its socket file behind. Remove it so the
+  # wait below sees the new daemon's socket, not the stale one.
+  rm -f "$SOCK"
   "$BIN/mofaamd" --socket "$SOCK" --db "$DB" >>"$LOG" 2>&1 &
   DAEMON_PID=$!
   for _ in $(seq 50); do [[ -S "$SOCK" ]] && return; sleep 0.1; done
