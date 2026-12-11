@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mofaam_core::domain::Policy;
+use mofaam_core::domain::{Policy, Target};
 
 use crate::daemon::log;
 use crate::dns::{self, Filter};
@@ -22,6 +22,10 @@ pub struct Enforcement {
     /// `None` with `--no-nft` (development): only the filter runs.
     nft: Option<Nft>,
     wants_redirect: bool,
+    /// Blocked domains to look up once the IP sets exist.
+    pending_hosts: Vec<String>,
+    /// All blocked domains named in rules of the current policy.
+    rule_hosts: Vec<String>,
     next_check: Instant,
     next_retry: Instant,
 }
@@ -33,6 +37,8 @@ impl Enforcement {
             port,
             nft,
             wants_redirect: false,
+            pending_hosts: Vec::new(),
+            rule_hosts: Vec::new(),
             next_check: Instant::now(),
             next_retry: Instant::now(),
         }
@@ -42,6 +48,19 @@ impl Enforcement {
     /// blocklist applies (the session's, or an always-on one).
     pub fn set_policy(&mut self, p: Policy) {
         self.wants_redirect = !p.blocklists.is_empty();
+        // Blocked domains named in a rule are looked up now, so tabs and
+        // browsers that remember their address are cut off at once.
+        // Categories are too big for this; they are learned when looked up.
+        let mut hosts = Vec::new();
+        for r in p.blocklists.iter().flat_map(|l| &l.rules) {
+            if let (false, Target::Domain(d)) = (r.exception, &r.target) {
+                hosts.push(d.clone());
+                hosts.push(format!("www.{d}"));
+            }
+        }
+        self.filter.forget_learned();
+        self.pending_hosts = hosts.clone();
+        self.rule_hosts = hosts;
         *self
             .filter
             .policy
@@ -55,10 +74,16 @@ impl Enforcement {
         if !self.wants_redirect {
             if nft.is_active() {
                 nft.remove();
+                self.filter.set_learning(false);
             }
             return;
         }
         if nft.is_active() {
+            nft.update(&self.filter.take_ip_changes());
+            if !self.pending_hosts.is_empty() {
+                self.filter
+                    .learn_hosts(std::mem::take(&mut self.pending_hosts));
+            }
             if now >= self.next_check {
                 self.next_check = now + CHECK_EVERY;
                 if !dns::self_check(self.port) {
@@ -66,6 +91,7 @@ impl Enforcement {
                     if !dns::self_check(self.port) {
                         log("DNS filter is not answering: removing the redirect so the network keeps working");
                         nft.remove();
+                        self.filter.set_learning(false);
                         self.next_retry = now + RETRY_AFTER;
                     }
                 }
@@ -81,8 +107,19 @@ impl Enforcement {
             log("DNS filter is not answering: the redirect stays off");
             return;
         }
+        // The sets of a new table are empty: start learning from scratch,
+        // and look up the rule domains again.
+        self.filter.set_learning(false);
         match nft.apply() {
-            Ok(()) => self.next_check = now + CHECK_EVERY,
+            Ok(()) => {
+                self.next_check = now + CHECK_EVERY;
+                self.filter.set_learning(true);
+                self.pending_hosts = self.rule_hosts.clone();
+                if !self.pending_hosts.is_empty() {
+                    self.filter
+                        .learn_hosts(std::mem::take(&mut self.pending_hosts));
+                }
+            }
             Err(e) => log(&format!("nftables: {e}")),
         }
     }

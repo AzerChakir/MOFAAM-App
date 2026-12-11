@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test of mofaamd + mofaamctl (milestones 1 and 2).
+# End-to-end test of mofaamd + mofaamctl (milestones 1 to 3).
 #
 # Safe on a developer machine: runs as the normal user, uses a temp folder
 # for the socket and database, and changes nothing on the system (no DNS,
@@ -17,6 +17,7 @@ WORK="$(mktemp -d)"
 SOCK="$WORK/mofaam.sock"
 DB="$WORK/data/mofaam.db"
 LOG="$WORK/daemon.log"
+LISTS="$WORK/lists"
 DAEMON_PID=""
 UPSTREAM_PID=""
 DNS_PORT=$((20000 + RANDOM % 20000))
@@ -37,9 +38,15 @@ fail() {
   exit 1
 }
 
+# Tiny category lists (the real ones come from mofaam-update-lists).
+mkdir -p "$LISTS"
+printf '# test list\n0.0.0.0 adult-test.example\n' >"$LISTS/adult.txt"
+printf 'casino-test.example\n' >"$LISTS/gambling.txt"
+
 start_daemon() {
   MOFAAM_DEV_EMERGENCY_DELAY_S=3 "$BIN/mofaamd" --socket "$SOCK" --db "$DB" \
-    --no-nft --dns-port "$DNS_PORT" --upstream "127.0.0.1:$UP_PORT" >>"$LOG" 2>&1 &
+    --no-nft --dns-port "$DNS_PORT" --upstream "127.0.0.1:$UP_PORT" \
+    --lists-dir "$LISTS" >>"$LOG" 2>&1 &
   DAEMON_PID=$!
   for _ in $(seq 50); do [[ -S "$SOCK" ]] && return; sleep 0.1; done
   fail "daemon did not start"
@@ -47,6 +54,8 @@ start_daemon() {
 
 stop_daemon() {
   kill "$DAEMON_PID"; wait "$DAEMON_PID" 2>/dev/null || true; DAEMON_PID=""
+  # The killed daemon leaves its socket file; start_daemon waits for a new one.
+  rm -f "$SOCK"
 }
 
 ctl() { "$BIN/mofaamctl" --socket "$SOCK" "$@"; }
@@ -175,6 +184,35 @@ run start --blocklist Web --minutes 15 --block Example.ORG
 run stop
 [[ $CODE -eq 0 ]] || fail "stop: $OUT"
 [[ "$(dq example.org)" == "192.0.2.1" ]] && pass "unblocked after the session" || fail "after: $(dq example.org)"
+
+echo "10. Categories, SafeSearch and DoH (M3)"
+grep -q "category lists loaded: adult 1, gambling 1" "$LOG" && pass "lists loaded" || fail "lists not loaded"
+run start --blocklist Web --minutes 15 --category gaming
+[[ $CODE -eq 1 && "$OUT" == *"isn't a category"* ]] && pass "unknown category refused" || fail "$OUT"
+[[ "$(dq www.google.com)" == "192.0.2.1" ]] && pass "no session: search engines untouched" || fail "google before"
+run start --blocklist Protect --minutes 15 --category Adult --category gambling
+[[ $CODE -eq 0 ]] || fail "start with --category: $OUT"
+[[ "$(dq adult-test.example)" == "0.0.0.0" ]] && pass "adult category blocked" || fail "adult: $(dq adult-test.example)"
+[[ "$(dq www.adult-test.example)" == "0.0.0.0" ]] && pass "category subdomain blocked" || fail "adult sub"
+[[ "$(dq casino-test.example)" == "0.0.0.0" ]] && pass "gambling category blocked" || fail "gambling"
+[[ "$(dq www.google.com | tr '\n' ' ')" == "forcesafesearch.google.com. 192.0.2.1 " ]] \
+  && pass "Google -> forcesafesearch" || fail "google: $(dq www.google.com)"
+[[ "$(dq google.fr | head -1)" == "forcesafesearch.google.com." ]] && pass "google.fr too" || fail "google.fr"
+[[ "$(dq www.bing.com | head -1)" == "strict.bing.com." ]] && pass "Bing -> strict" || fail "bing"
+[[ "$(dq www.youtube.com | head -1)" == "restrict.youtube.com." ]] && pass "YouTube -> restrict" || fail "youtube"
+[[ "$(dq +tcp www.google.com | head -1)" == "forcesafesearch.google.com." ]] && pass "SafeSearch over TCP" || fail "safesearch tcp"
+[[ -z "$(dq TYPE65 www.google.com)" && "$(dstatus TYPE65 www.google.com)" == "status: NOERROR" ]] \
+  && pass "HTTPS record of a search engine: empty" || fail "type65"
+[[ "$(dq mail.google.com)" == "192.0.2.1" ]] && pass "other Google names forwarded" || fail "mail.google"
+[[ "$(dq dns.google)" == "0.0.0.0" ]] && pass "DoH server blocked during a session" || fail "doh"
+[[ "$(dq mozilla.cloudflare-dns.com)" == "0.0.0.0" ]] && pass "Firefox DoH server blocked" || fail "doh cf"
+run stop
+[[ $CODE -eq 0 ]] || fail "stop: $OUT"
+[[ "$(dq www.google.com)" == "192.0.2.1" ]] && pass "SafeSearch off after the session" || fail "google after"
+[[ "$(dq dns.google)" == "192.0.2.1" ]] && pass "DoH allowed again after the session" || fail "doh after"
+printf '0.0.0.0 social-test.example\n' >"$LISTS/social.txt"
+sleep 11
+grep -q "social 1" "$LOG" && pass "a changed list is reloaded without restart" || fail "no reload"
 
 echo
 echo "All $PASS checks passed."

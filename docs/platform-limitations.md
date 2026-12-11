@@ -30,8 +30,12 @@ On a device where the protected person is an admin (root or sudo), **no software
 | Packaging | Flatpak and Snap can't install root services | .deb (and later .rpm) only |
 | Containers and VMs | Apps inside a VM or container use their own network stack | Accepted (L3) |
 | Killing the daemon | Root can `kill -9` `mofaamd` or its `nft` child; the owned table goes with it (by design, N3) | L2, slowed: the daemon re-applies within 5 s after its child dies, systemd `Restart=always` restarts the daemon (M6/M7). `nft flush ruleset` and `nft delete table` can't remove the owned table |
-| Browser DoH set by hand | A user can turn on DoH in browser settings; only Firefox's automatic DoH is stopped by the canary | **L1 gap until M3/M4** (DoH IP set and browser policies). Must be closed before v1 |
-| DNS caches | A browser or resolver may keep a cached answer for a site looked up just before the session (often up to 1 min) | Accepted, short. M3 IP sets close it |
+| Browser DoH set by hand | A user can turn on DoH in browser settings | Closed for the providers browsers offer (M3: names blocked, their IPs rejected on 443). A custom DoH URL on an unknown server still works: **L1 gap until M4** browser policies turn DoH off |
+| DNS caches | A browser may keep a cached address for a site looked up just before the session | Closed for rule domains (looked up at session start, IPs rejected). Category sites are only learned when looked up again: accepted, short (about 1 min) |
+| Shared IPs and the IP set | An address shared by a blocked and an allowed site (CDN) is never blocked, so a cached address of such a site keeps working until the browser looks it up again | Accepted, short (L1, about 1 min) |
+| Search engines without SafeSearch | Yandex, Brave Search, Startpage and others have no DNS-enforced SafeSearch | **L1 gap, decision pending (R6 review)**: block them with the adult category |
+| Category list files | Root can delete or edit `/var/lib/mofaam/categories/*.txt`; the daemon reloads what it finds | L2. Self-healing of the lists comes with M6 |
+| Hosts file | Root can map a blocked name to its real address in `/etc/hosts`, which is read before DNS | L2. Rule domains are still caught by the IP set; M6 self-healing should watch `/etc/hosts` |
 | Forwarded traffic | The redirect is on the output hook; traffic routed through this machine (VMs, Docker) isn't redirected | Accepted (L3), same as containers and VMs |
 | Other devices | Phone, another PC | Out of scope until mobile and supervision exist |
 

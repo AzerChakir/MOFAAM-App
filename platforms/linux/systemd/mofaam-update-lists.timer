@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the MOFAAM category blocklists every week
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=6h
+# Catch up after the machine was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

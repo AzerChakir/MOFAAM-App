@@ -11,6 +11,7 @@ use mofaam_core::domain::session::{
 };
 use mofaam_core::domain::{BlocklistKind, Policy, Rule, Session, Target};
 use mofaam_core::engine::matcher::valid_domain;
+use mofaam_core::engine::{known_category, KNOWN_CATEGORIES};
 use mofaam_core::storage::{EventKind, Storage, StorageError};
 use mofaam_core::text::format_duration;
 use rand::rngs::StdRng;
@@ -90,11 +91,10 @@ impl Daemon {
         Ok(Policy::build(self.storage.always_on_blocklists()?, session))
     }
 
-    /// Adds domain rules that the blocklist doesn't have yet.
-    fn add_domains(&mut self, blocklist_id: i64, domains: &[String]) -> Result<(), StorageError> {
+    /// Adds block rules that the blocklist doesn't have yet.
+    fn add_targets(&mut self, blocklist_id: i64, targets: Vec<Target>) -> Result<(), StorageError> {
         let existing = self.storage.load_blocklist(blocklist_id)?;
-        for d in domains {
-            let target = Target::Domain(d.clone());
+        for target in targets {
             if !existing
                 .rules
                 .iter()
@@ -202,6 +202,21 @@ impl Daemon {
                 }
             }
         }
+        let mut targets: Vec<Target> = domains.into_iter().map(Target::Domain).collect();
+        for c in &p.block_categories {
+            match known_category(c) {
+                Some(k) => targets.push(Target::Category(k.to_string())),
+                None => {
+                    return Err(ApiError::new(
+                        codes::INVALID_PARAMS,
+                        format!(
+                            "\"{c}\" isn't a category. Choose from: {}.",
+                            KNOWN_CATEGORIES.join(", ")
+                        ),
+                    ))
+                }
+            }
+        }
         let duration_s = p.duration_minutes.saturating_mul(60);
         let blocklist_id = self
             .storage
@@ -211,7 +226,7 @@ impl Daemon {
             .sessions
             .start(blocklist_id, duration_s, p.lock_level)
             .map_err(session_error)?;
-        if let Err(e) = self.add_domains(blocklist_id, &domains) {
+        if let Err(e) = self.add_targets(blocklist_id, targets) {
             self.sessions.forget();
             return Err(internal(e));
         }
