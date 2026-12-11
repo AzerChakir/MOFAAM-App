@@ -17,6 +17,7 @@ Usage: mofaamctl [--socket PATH] <command>
 Commands:
   status
   start --blocklist NAME --minutes N [--lock off|friction|locked]
+        [--block DOMAIN]...   (adds DOMAIN and its subdomains to the list)
   stop [--response TEXT]
   emergency-exit [--response TEXT]
 
@@ -76,10 +77,15 @@ fn run() -> Result<(), Fail> {
                 Some(l) => LockLevel::parse(&l)
                     .ok_or_else(|| Fail::Usage("--lock must be off, friction or locked".into()))?,
             };
+            let mut domains = Vec::new();
+            while let Some(d) = take_opt(&mut args, "--block")? {
+                domains.push(d);
+            }
             no_extra(&args)?;
             client.call(
                 methods::START_SESSION,
-                json!({ "blocklist": blocklist, "duration_minutes": minutes, "lock_level": lock }),
+                json!({ "blocklist": blocklist, "duration_minutes": minutes, "lock_level": lock,
+                        "block_domains": domains }),
             )?;
             println!("Session started. Good luck with your focus time.");
             status(&mut client)

@@ -14,3 +14,4 @@ thiserror = "1"
 rand = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libc = "0.2"
+socket2 = { version = "0.6", features = ["all"] }

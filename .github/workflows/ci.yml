@@ -47,6 +47,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: End-to-end (daemon + CLI + DNS filter, no root)
+        run: |
+          sudo apt-get update && sudo apt-get install -y dnsutils
+          platforms/linux/tests/dev-run.sh
 
   flutter:
     needs: detect

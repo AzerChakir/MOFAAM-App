@@ -1,13 +1,17 @@
 //! mofaamd: the MOFAAM Linux daemon.
 //!
-//! Milestone 1: hosts the session manager, owns the database and answers
-//! IPC on a Unix socket. It does not block anything yet (no DNS, nftables
-//! or process enforcement).
+//! Hosts the session manager, owns the database and answers IPC on a Unix
+//! socket. Milestone 2 adds website blocking: a local DNS filter and an
+//! nftables table that redirects all DNS to it during a session.
 
 mod daemon;
+mod dns;
+mod enforce;
+mod nft;
 mod peer;
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -23,9 +27,15 @@ use mofaam_core::storage::{EventKind, Storage};
 use serde_json::Value;
 
 use daemon::{log, Daemon};
+use dns::upstream::{parse_addr, Upstreams};
+use dns::Filter;
+use enforce::Enforcement;
+use nft::Nft;
 
 const DEFAULT_SOCKET: &str = "/run/mofaam.sock";
 const DEFAULT_DB: &str = "/var/lib/mofaam/mofaam.db";
+/// Not 5353: that is mDNS (Avahi listens on it).
+const DEFAULT_DNS_PORT: u16 = 5390;
 /// Progress is saved this often. A crash loses at most this much elapsed
 /// time, which only makes a session last longer.
 const SAVE_EVERY_S: u64 = 5;
@@ -33,18 +43,26 @@ const SAVE_EVERY_S: u64 = 5;
 const MAX_LINE: u64 = 64 * 1024;
 
 const USAGE: &str = "\
-Usage: mofaamd [--socket PATH] [--db PATH]
+Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]... [--no-nft]
        mofaamd --recover [--db PATH]
 
-  --socket PATH  Unix socket to listen on (default /run/mofaam.sock)
-  --db PATH      SQLite database (default /var/lib/mofaam/mofaam.db)
-  --recover      Root recovery: end every running session, including
-                 locked ones, record it in the event log, and exit.";
+  --socket PATH    Unix socket to listen on (default /run/mofaam.sock)
+  --db PATH        SQLite database (default /var/lib/mofaam/mofaam.db)
+  --dns-port N     Port of the local DNS filter on 127.0.0.1 and ::1 (default 5390)
+  --upstream ADDR  DNS server to forward to, e.g. 1.1.1.1 or 10.0.0.1:53.
+                   Repeatable. Default: the system's servers from resolv.conf.
+  --no-nft         Development: run the DNS filter without the nftables
+                   redirect. Needs no root and changes nothing on the system.
+  --recover        Root recovery: end every running session, including
+                   locked ones, record it in the event log, and exit.";
 
 struct Args {
     socket: PathBuf,
     db: PathBuf,
     recover: bool,
+    dns_port: u16,
+    upstreams: Vec<SocketAddr>,
+    no_nft: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -52,6 +70,9 @@ fn parse_args() -> Result<Args, String> {
         socket: DEFAULT_SOCKET.into(),
         db: DEFAULT_DB.into(),
         recover: false,
+        dns_port: DEFAULT_DNS_PORT,
+        upstreams: Vec::new(),
+        no_nft: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -59,6 +80,19 @@ fn parse_args() -> Result<Args, String> {
             "--socket" => args.socket = it.next().ok_or("--socket needs a path")?.into(),
             "--db" => args.db = it.next().ok_or("--db needs a path")?.into(),
             "--recover" => args.recover = true,
+            "--no-nft" => args.no_nft = true,
+            "--dns-port" => {
+                args.dns_port = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|p| *p != 0)
+                    .ok_or("--dns-port needs a port number")?
+            }
+            "--upstream" => {
+                let v = it.next().ok_or("--upstream needs an address")?;
+                args.upstreams
+                    .push(parse_addr(&v).ok_or(format!("bad --upstream address: {v}"))?);
+            }
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -142,8 +176,25 @@ fn session_config() -> SessionConfig {
 
 fn serve(args: &Args) -> Result<(), String> {
     let storage = open_storage(&args.db)?;
-    let daemon = Daemon::new(storage, session_config()).map_err(|e| e.to_string())?;
+
+    // Order matters for N3: the filter must answer before any redirect
+    // can exist. Enforcement::sync checks it again before applying.
+    let fixed = (!args.upstreams.is_empty()).then(|| args.upstreams.clone());
+    let filter = Arc::new(Filter::new(Upstreams::new(fixed), !args.no_nft));
+    filter.start(args.dns_port)?;
+    let nft = if args.no_nft {
+        log("--no-nft: DNS filter only, no redirect");
+        None
+    } else {
+        Nft::remove_stale();
+        Some(Nft::new(args.dns_port))
+    };
+    let enforce = Enforcement::new(filter, args.dns_port, nft);
+
+    let daemon = Daemon::new(storage, session_config(), enforce).map_err(|e| e.to_string())?;
     let daemon = Arc::new(Mutex::new(daemon));
+    // A session restored after a restart is enforced again at once.
+    lock(&daemon).sync_enforcement();
 
     // A socket file left by a crashed daemon would make bind() fail.
     if args.socket.exists() {

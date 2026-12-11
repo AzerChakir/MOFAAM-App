@@ -9,7 +9,8 @@ use mofaam_core::clock::{Clock, SystemClock};
 use mofaam_core::domain::session::{
     EmergencyOutcome, SessionConfig, SessionError, SessionManager, StopOutcome,
 };
-use mofaam_core::domain::{BlocklistKind, Session};
+use mofaam_core::domain::{BlocklistKind, Policy, Rule, Session, Target};
+use mofaam_core::engine::matcher::valid_domain;
 use mofaam_core::storage::{EventKind, Storage, StorageError};
 use mofaam_core::text::format_duration;
 use rand::rngs::StdRng;
@@ -17,6 +18,7 @@ use rand::SeedableRng;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::enforce::Enforcement;
 use crate::peer::Peer;
 
 pub struct Daemon {
@@ -24,10 +26,20 @@ pub struct Daemon {
     sessions: SessionManager<SystemClock>,
     wall: SystemClock,
     rng: StdRng,
+    enforce: Enforcement,
+    /// (session id, blocklist id) the current policy was built for.
+    applied: Option<(i64, i64)>,
+    /// True until the first policy is built (always-on lists apply even
+    /// without a session).
+    policy_built: bool,
 }
 
 impl Daemon {
-    pub fn new(storage: Storage, cfg: SessionConfig) -> Result<Self, StorageError> {
+    pub fn new(
+        storage: Storage,
+        cfg: SessionConfig,
+        enforce: Enforcement,
+    ) -> Result<Self, StorageError> {
         let mut sessions = SessionManager::new(SystemClock::new(), cfg);
         if let Some(s) = storage.running_session()? {
             log(&format!(
@@ -43,7 +55,55 @@ impl Daemon {
             sessions,
             wall: SystemClock::new(),
             rng: StdRng::from_entropy(),
+            enforce,
+            applied: None,
+            policy_built: false,
         })
+    }
+
+    /// Makes enforcement match the running session: rebuilds the policy
+    /// the DNS filter reads when the session changes, then turns the
+    /// nftables redirect on or off. Called after every request and tick.
+    pub fn sync_enforcement(&mut self) {
+        let want = self
+            .sessions
+            .current()
+            .map(|s| (s.id.unwrap_or_default(), s.blocklist_id));
+        if !self.policy_built || want != self.applied {
+            match self.build_policy(want.map(|(_, b)| b)) {
+                Ok(p) => {
+                    self.enforce.set_policy(p);
+                    self.applied = want;
+                    self.policy_built = true;
+                }
+                // Keep the old policy and retry on the next tick.
+                Err(e) => log(&format!("could not load the blocklists: {e}")),
+            }
+        }
+        self.enforce.sync();
+    }
+
+    fn build_policy(&self, session_list: Option<i64>) -> Result<Policy, StorageError> {
+        let session = session_list
+            .map(|id| self.storage.load_blocklist(id))
+            .transpose()?;
+        Ok(Policy::build(self.storage.always_on_blocklists()?, session))
+    }
+
+    /// Adds domain rules that the blocklist doesn't have yet.
+    fn add_domains(&mut self, blocklist_id: i64, domains: &[String]) -> Result<(), StorageError> {
+        let existing = self.storage.load_blocklist(blocklist_id)?;
+        for d in domains {
+            let target = Target::Domain(d.clone());
+            if !existing
+                .rules
+                .iter()
+                .any(|r| !r.exception && r.target == target)
+            {
+                self.storage.add_rule(blocklist_id, &Rule::block(target))?;
+            }
+        }
+        Ok(())
     }
 
     /// Counts time and saves a session that just completed.
@@ -55,6 +115,7 @@ impl Daemon {
             ));
             self.save(&done);
         }
+        self.sync_enforcement();
     }
 
     /// Saves the running session's progress. If the database says it was
@@ -66,6 +127,7 @@ impl Daemon {
         if !self.save(&s) {
             log("session was ended outside the daemon (recovery command); dropping it");
             self.sessions.forget();
+            self.sync_enforcement();
         }
     }
 
@@ -94,6 +156,7 @@ impl Daemon {
                 format!("Unknown method \"{other}\"."),
             )),
         };
+        self.sync_enforcement();
         Response::from_result(req.id, result)
     }
 
@@ -125,6 +188,20 @@ impl Daemon {
                 "Choose a blocklist name.",
             ));
         }
+        let mut domains = Vec::new();
+        for d in &p.block_domains {
+            match valid_domain(d) {
+                Some(v) => domains.push(v),
+                None => {
+                    return Err(ApiError::new(
+                        codes::INVALID_PARAMS,
+                        format!(
+                            "\"{d}\" doesn't look like a website address, such as example.com."
+                        ),
+                    ))
+                }
+            }
+        }
         let duration_s = p.duration_minutes.saturating_mul(60);
         let blocklist_id = self
             .storage
@@ -134,6 +211,10 @@ impl Daemon {
             .sessions
             .start(blocklist_id, duration_s, p.lock_level)
             .map_err(session_error)?;
+        if let Err(e) = self.add_domains(blocklist_id, &domains) {
+            self.sessions.forget();
+            return Err(internal(e));
+        }
         match self.storage.insert_session(&session) {
             Ok(id) => self.sessions.set_id(id),
             Err(e) => {

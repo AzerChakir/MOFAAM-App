@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# End-to-end test of mofaamd + mofaamctl (milestone 1).
+# End-to-end test of mofaamd + mofaamctl (milestones 1 and 2).
 #
 # Safe on a developer machine: runs as the normal user, uses a temp folder
 # for the socket and database, and changes nothing on the system (no DNS,
-# firewall, systemd or policy files). Uses a debug build, which allows a
+# firewall, systemd or policy files). The daemon runs with --no-nft, so the
+# DNS filter is tested directly on a high port against a fake upstream. Uses a debug build, which allows a
 # short emergency-exit delay through MOFAAM_DEV_EMERGENCY_DELAY_S.
 set -euo pipefail
 
@@ -17,9 +18,13 @@ SOCK="$WORK/mofaam.sock"
 DB="$WORK/data/mofaam.db"
 LOG="$WORK/daemon.log"
 DAEMON_PID=""
+UPSTREAM_PID=""
+DNS_PORT=$((20000 + RANDOM % 20000))
+UP_PORT=$((DNS_PORT + 1))
 
 cleanup() {
   [[ -n "$DAEMON_PID" ]] && kill "$DAEMON_PID" 2>/dev/null || true
+  [[ -n "$UPSTREAM_PID" ]] && kill "$UPSTREAM_PID" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -33,7 +38,8 @@ fail() {
 }
 
 start_daemon() {
-  MOFAAM_DEV_EMERGENCY_DELAY_S=3 "$BIN/mofaamd" --socket "$SOCK" --db "$DB" >>"$LOG" 2>&1 &
+  MOFAAM_DEV_EMERGENCY_DELAY_S=3 "$BIN/mofaamd" --socket "$SOCK" --db "$DB" \
+    --no-nft --dns-port "$DNS_PORT" --upstream "127.0.0.1:$UP_PORT" >>"$LOG" 2>&1 &
   DAEMON_PID=$!
   for _ in $(seq 50); do [[ -S "$SOCK" ]] && return; sleep 0.1; done
   fail "daemon did not start"
@@ -133,6 +139,42 @@ print("ok")
 EOF
 run status
 [[ $CODE -eq 0 ]] && pass "daemon still answers" || fail "$OUT"
+
+echo "9. DNS filter (M2): blocks with subdomains, canary, forwards the rest"
+command -v dig >/dev/null || fail "dig is missing (apt install dnsutils)"
+# Fake upstream: answers every query with A 192.0.2.1 (a test address).
+python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", int(sys.argv[1])))
+while True:
+    q, a = s.recvfrom(4096)
+    end = 12
+    while q[end]: end += q[end] + 1
+    end += 5
+    r = q[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:end]
+    r += b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x01"
+    s.sendto(r, a)
+' "$UP_PORT" &
+UPSTREAM_PID=$!
+sleep 0.3
+dq() { dig +short +time=3 +tries=1 @127.0.0.1 -p "$DNS_PORT" "$@"; }
+dstatus() { dig +time=3 +tries=1 @127.0.0.1 -p "$DNS_PORT" "$@" | grep -o 'status: [A-Z]*'; }
+
+[[ "$(dq example.org)" == "192.0.2.1" ]] && pass "no session: forwarded" || fail "forward: $(dq example.org)"
+[[ "$(dstatus use-application-dns.net)" == "status: NXDOMAIN" ]] && pass "canary NXDOMAIN without session" || fail "canary"
+run start --blocklist Web --minutes 15 --block "bad domain!"
+[[ $CODE -eq 1 && "$OUT" == *"doesn't look like a website"* ]] && pass "invalid domain refused" || fail "$OUT"
+run start --blocklist Web --minutes 15 --block Example.ORG
+[[ $CODE -eq 0 ]] || fail "start with --block: $OUT"
+[[ "$(dq example.org)" == "0.0.0.0" ]] && pass "blocked domain -> 0.0.0.0" || fail "block: $(dq example.org)"
+[[ "$(dq www.example.org)" == "0.0.0.0" ]] && pass "subdomain blocked" || fail "subdomain"
+[[ "$(dq AAAA example.org)" == "::" ]] && pass "AAAA -> ::" || fail "aaaa: $(dq AAAA example.org)"
+[[ "$(dq +tcp example.org)" == "0.0.0.0" ]] && pass "blocked over TCP too" || fail "tcp"
+[[ "$(dq example.com)" == "192.0.2.1" ]] && pass "other domain forwarded" || fail "other: $(dq example.com)"
+[[ "$(dq notexample.org)" == "192.0.2.1" ]] && pass "lookalike not blocked" || fail "lookalike"
+run stop
+[[ $CODE -eq 0 ]] || fail "stop: $OUT"
+[[ "$(dq example.org)" == "192.0.2.1" ]] && pass "unblocked after the session" || fail "after: $(dq example.org)"
 
 echo
 echo "All $PASS checks passed."
