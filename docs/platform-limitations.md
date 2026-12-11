@@ -17,7 +17,9 @@ On a device where the protected person is an admin (root or sudo), **no software
 
 | Area | Limitation | Consequence or mitigation |
 | --- | --- | --- |
-| Root | sudo can stop or edit anything | Friction plus self-healing. The optional sudo-removal mode (R19) is the only strong answer. |
+| Root | sudo can stop or edit anything, including `sudo mofaamd --recover` and editing `/var/lib/mofaam/mofaam.db` | Friction plus self-healing. Recovery is logged as a `recovery` event. The optional sudo-removal mode (R19) is the only strong answer. |
+| Friction text | The challenge can be copied and pasted in a terminal (`mofaamctl`) | The Flutter UI must show it as non-selectable text and refuse paste. The CLI is a developer tool. |
+| Suspend | The monotonic clock stops during suspend | Not a bypass: suspended time doesn't count, so the session lasts longer. |
 | HTTPS | Network layers can't see paths, only the domain | URL patterns need the browser extension |
 | ECH | Encrypted Client Hello hides SNI | Don't rely on SNI inspection; DNS and IP blocking come first |
 | DoH inside apps | An app can ship its own DoH with hard-coded IPs | Keep a DoH IP blocklist (it can't be complete). Block those apps if needed. |
