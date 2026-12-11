@@ -1,6 +1,6 @@
 # MOFAAM Requirements
 
-> Status: draft for review, 2026-12-11. Lines marked **[REVIEW]** need your decision.
+> Status: draft for review, 2026-12-11. Lines marked **Approved** need your decision.
 
 ## 1. Vision
 MOFAAM helps people focus and protects them from harmful digital habits (adult content, endless scrolling, compulsive apps) by blocking websites and apps in a way that is hard to bypass in a weak moment. Later it adds supervision, so parents or a trusted adult can manage protection for someone else.

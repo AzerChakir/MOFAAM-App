@@ -4,15 +4,25 @@ MOFAAM is a blocking, focus and mental-health app, similar to Cold Turkey. It bl
 
 **Current focus: v1 on Linux, with blocking that is hard to bypass.** Don't start work on other platforms unless asked.
 
-## Source of truth
+## Current state
 
-These three docs define the product. Read them before you plan any feature, and follow them over your own assumptions:
+@docs/PROGRESS.md
 
-- @docs/requirements.md: what v1 must do, and the decisions already made
-- @docs/architecture.md: the layers, modules and how they talk to each other
-- @docs/platform-limitations.md: what each OS allows, what can't be enforced, and the threat model
+## Source of truth (read on demand)
+
+These docs define the product. They are NOT preloaded, to save context. Read the relevant doc (or just the relevant section, using grep or headings) before you plan a feature that touches it, and follow it over your own assumptions:
+
+- `docs/requirements.md`: what v1 must do (R1 to R23, N1 to N5) and the decisions log
+- `docs/architecture.md`: layers, modules, data model, IPC, Linux runtime
+- `docs/platform-limitations.md`: OS limits and the threat model (L1 to L3)
 
 If a request conflicts with these docs, stop and say so before you write code. When a decision changes, update the doc in the same change (use the `update-docs` skill).
+
+## Saving context
+
+- Start from `docs/PROGRESS.md`. Don't re-read code or git history to work out the project state.
+- Read only the files and doc sections the task needs.
+- Before ending a milestone, update `docs/PROGRESS.md` (see the `build-feature` skill).
 
 ## Architecture in one breath
 
@@ -52,6 +62,7 @@ I'm directing the work and I don't want to learn every technology in depth. So:
 
 ## Git and CI
 
+- **This repo uses SHA-256 object ids.** Never use `actions/checkout` in workflows: it can't fetch SHA-256 repos. Copy the plain-git "Check out (SHA-256 repo)" step from `.github/workflows/ci.yml`. When adding Flutter or extension code, re-enable the commented `pub`/`npm` entries in `.github/dependabot.yml`.
 - Follow the `git-workflow` skill: branch per milestone, Conventional Commits, PR to `main`, squash merge.
 - CI (`.github/workflows/ci.yml`) runs Rust fmt/clippy/test, Flutter analyze/test and extension checks. Enforcement integration tests go in `platforms/linux/tests/integration.sh` (run as root on the disposable CI runner).
 - Releases are automated by release-please. The `.deb` is built by `platforms/linux/build-deb.sh` (to be written in milestone 7).

@@ -1,6 +1,6 @@
 # MOFAAM Architecture
 
-> Status: draft for review, 2026-12-11. Lines marked **[REVIEW]** need your decision.
+> Status: draft for review, 2026-12-11. Lines marked **Approved** need your decision.
 
 ## 1. Overview
 

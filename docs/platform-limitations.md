@@ -1,6 +1,6 @@
 # MOFAAM Platform Limitations and Threat Model
 
-> Status: draft for review, 2026-12-11. Lines marked **[REVIEW]** need your decision.
+> Status: draft for review, 2026-12-11. Lines marked **Approved** need your decision.
 
 ## 1. The honest limit
 On a device where the protected person is an admin (root or sudo), **no software can make blocking impossible to undo.** MOFAAM's goal there is friction: undoing a block should be slow, technical and deliberate, so a weak moment passes. Real enforcement is only possible when the protected person is not an admin. That is the supervision use case, or a trusted friend keeping the admin password.
