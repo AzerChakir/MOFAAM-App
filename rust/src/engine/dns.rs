@@ -3,7 +3,7 @@
 use super::doh::is_doh_domain;
 use super::evaluator::{evaluate, CategoryIndex, Decision, Request};
 use super::matcher::domain_matches;
-use super::safesearch::{safe_search_target, wants_safe_search};
+use super::safesearch::{is_unsafe_search, safe_search_target, wants_safe_search};
 use crate::domain::Policy;
 
 /// Firefox checks this domain before it turns on DNS over HTTPS by itself.
@@ -27,7 +27,7 @@ pub enum DnsVerdict {
 /// applies, DoH servers are blocked too, so a browser can't look past the
 /// filter. A blocked site stays blocked even if it is a search engine;
 /// otherwise search engines go to their SafeSearch server while the adult
-/// category is on. A domain that needs a full-URL check (R5) is forwarded:
+/// category is on, and those that can't be forced are blocked. A domain that needs a full-URL check (R5) is forwarded:
 /// the browser extension decides.
 pub fn dns_verdict(policy: &Policy, name: &str, cats: &dyn CategoryIndex) -> DnsVerdict {
     if domain_matches(DOH_CANARY, name) {
@@ -42,7 +42,13 @@ pub fn dns_verdict(policy: &Policy, name: &str, cats: &dyn CategoryIndex) -> Dns
     match evaluate(policy, Request::Domain(name), cats) {
         Decision::Block(_) => DnsVerdict::Block,
         Decision::Allow | Decision::NeedsUrl => {
-            match safe_search_target(name).filter(|_| wants_safe_search(policy)) {
+            if !wants_safe_search(policy) {
+                return DnsVerdict::Forward;
+            }
+            if is_unsafe_search(name) {
+                return DnsVerdict::Block;
+            }
+            match safe_search_target(name) {
                 Some(target) => DnsVerdict::SafeSearch(target),
                 None => DnsVerdict::Forward,
             }
@@ -140,9 +146,12 @@ mod tests {
             DnsVerdict::SafeSearch("restrict.youtube.com")
         );
         assert_eq!(dns_verdict(&p, "www.porn.example", &idx), DnsVerdict::Block);
+        assert_eq!(dns_verdict(&p, "yandex.ru", &idx), DnsVerdict::Block);
+        assert_eq!(dns_verdict(&p, "search.brave.com", &idx), DnsVerdict::Block);
         // Without the adult category, search engines are left alone.
         let p = policy(vec![domain("example.org")]);
         assert_eq!(dns_verdict(&p, "www.google.de", &idx), DnsVerdict::Forward);
+        assert_eq!(dns_verdict(&p, "yandex.ru", &idx), DnsVerdict::Forward);
         // A blocked search engine stays blocked.
         let p = policy(vec![
             Rule::block(Target::Category("adult".into())),

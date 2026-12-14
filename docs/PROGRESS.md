@@ -3,16 +3,17 @@
 > Snapshot, not a log. Keep under about 60 lines. Updated at the end of each milestone (`build-feature` skill).
 
 ## Current
-- **Milestone:** M3 done on branch `feat/linux-blocklists-safesearch` (PR open). Next: **M4, browser policies and extension**.
+- **Milestone:** M3 merged. Next: **M4, browser policies and extension**.
 - **Platform focus:** Linux v1 only.
 
 ## Done
 - M1: Rust core (rules, sessions, lock levels, evaluator, SQLite) + `mofaamd` + `mofaamctl`, Unix socket IPC, root recovery.
 - M2: DNS filter on port 5390 + owned `inet mofaam` nftables table (redirect 53, drop 853), crash-safe.
+- After M3: search engines without enforceable SafeSearch blocked with the adult category (R6, 2026-12-14).
 - M3: category lists (adult, gambling, social), SafeSearch CNAMEs, DoH blocking (names + IP sets), blocked-site IP set learned from DNS.
 
 ## How to test
-- `platforms/linux/tests/dev-run.sh`: normal user, changes nothing on the system (50 checks).
+- `platforms/linux/tests/dev-run.sh`: normal user, changes nothing on the system (52 checks).
 - `platforms/linux/tests/integration.sh`: root, CI or a disposable VM only (nft, DoH, IP set, SafeSearch).
 - `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test`.
 
@@ -28,7 +29,6 @@
 
 ## Open questions for the user
 - R4: confirm v1 categories (adult, gambling, social).
-- R6: block search engines that have no enforceable SafeSearch (Yandex, Brave Search, Startpage) with the adult category?
 - Still open from before: R8 max length, R12 delay/length, R18, R19, R23, Fedora support.
 
 ## Known issues / gaps

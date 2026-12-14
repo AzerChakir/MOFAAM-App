@@ -204,12 +204,14 @@ run start --blocklist Protect --minutes 15 --category Adult --category gambling
 [[ -z "$(dq TYPE65 www.google.com)" && "$(dstatus TYPE65 www.google.com)" == "status: NOERROR" ]] \
   && pass "HTTPS record of a search engine: empty" || fail "type65"
 [[ "$(dq mail.google.com)" == "192.0.2.1" ]] && pass "other Google names forwarded" || fail "mail.google"
+[[ "$(dq yandex.ru)" == "0.0.0.0" ]] && pass "search engine without SafeSearch blocked" || fail "yandex: $(dq yandex.ru)"
 [[ "$(dq dns.google)" == "0.0.0.0" ]] && pass "DoH server blocked during a session" || fail "doh"
 [[ "$(dq mozilla.cloudflare-dns.com)" == "0.0.0.0" ]] && pass "Firefox DoH server blocked" || fail "doh cf"
 run stop
 [[ $CODE -eq 0 ]] || fail "stop: $OUT"
 [[ "$(dq www.google.com)" == "192.0.2.1" ]] && pass "SafeSearch off after the session" || fail "google after"
 [[ "$(dq dns.google)" == "192.0.2.1" ]] && pass "DoH allowed again after the session" || fail "doh after"
+[[ "$(dq yandex.ru)" == "192.0.2.1" ]] && pass "other search engines allowed again" || fail "yandex after"
 printf '0.0.0.0 social-test.example\n' >"$LISTS/social.txt"
 sleep 11
 grep -q "social 1" "$LOG" && pass "a changed list is reloaded without restart" || fail "no reload"
