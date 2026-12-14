@@ -125,7 +125,7 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c "http.extraheader=$auth" fetch -q --depth=1 origin "+$REF:refs/remotes/origin/ci"
           git checkout -q --detach refs/remotes/origin/ci
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: lts/*
       - run: npm ci
