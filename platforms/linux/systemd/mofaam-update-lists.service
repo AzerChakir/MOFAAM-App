@@ -1,0 +1,14 @@
+[Unit]
+Description=Update the MOFAAM category blocklists
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mofaam-update-lists
+# It only needs the network and its own folder.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mofaam/categories
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

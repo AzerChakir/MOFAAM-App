@@ -55,9 +55,9 @@ Requirements (planned): Rust stable, Flutter stable, Ubuntu/Debian with systemd 
 
 ## Roadmap
 
-- [ ] Milestone 1: Rust core and daemon skeleton (sessions, lock levels, Unix socket IPC)
-- [ ] Milestone 2: DNS filter and nftables
-- [ ] Milestone 3: Blocklists, SafeSearch, IP blocking
+- [x] Milestone 1: Rust core and daemon skeleton (sessions, lock levels, Unix socket IPC)
+- [x] Milestone 2: DNS filter and nftables
+- [x] Milestone 3: Blocklists, SafeSearch, IP blocking
 - [ ] Milestone 4: Browser policies and extension
 - [ ] Milestone 5: App blocking
 - [ ] Milestone 6: Locks, self-healing, emergency exit

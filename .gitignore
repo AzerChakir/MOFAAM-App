@@ -15,7 +15,6 @@ Thumbs.db
 # Shared project config (CLAUDE.md, .claude/settings.json, .claude/skills/) IS committed.
 .claude/settings.local.json
 CLAUDE.local.md
-docs/PROGRESS.md
 # ---------- Secrets ----------
 .env
 .env.*

@@ -18,6 +18,8 @@ Commands:
   status
   start --blocklist NAME --minutes N [--lock off|friction|locked]
         [--block DOMAIN]...   (adds DOMAIN and its subdomains to the list)
+        [--category NAME]...  (adds a category: adult, gambling or social;
+                               adult also turns on SafeSearch)
   stop [--response TEXT]
   emergency-exit [--response TEXT]
 
@@ -81,11 +83,15 @@ fn run() -> Result<(), Fail> {
             while let Some(d) = take_opt(&mut args, "--block")? {
                 domains.push(d);
             }
+            let mut categories = Vec::new();
+            while let Some(c) = take_opt(&mut args, "--category")? {
+                categories.push(c);
+            }
             no_extra(&args)?;
             client.call(
                 methods::START_SESSION,
                 json!({ "blocklist": blocklist, "duration_minutes": minutes, "lock_level": lock,
-                        "block_domains": domains }),
+                        "block_domains": domains, "block_categories": categories }),
             )?;
             println!("Session started. Good luck with your focus time.");
             status(&mut client)

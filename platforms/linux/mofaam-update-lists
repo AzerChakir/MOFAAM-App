@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Downloads the MOFAAM category lists (R4) into /var/lib/mofaam/categories.
+# mofaamd notices the new files within 10 seconds; no restart needed.
+#
+# Source: StevenBlack/hosts (MIT license), the "-only" variants, which hold
+# just that category. Run weekly by mofaam-update-lists.timer, and once by
+# the package on install.
+#
+# A list is only replaced when the download is complete and looks right
+# (enough domains, hosts format), so a failed or truncated download keeps
+# the old list. Nothing else on the system is changed.
+#
+# Usage: mofaam-update-lists [--dir DIR] [--base URL]
+set -euo pipefail
+
+DIR=/var/lib/mofaam/categories
+BASE=https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir) DIR="$2"; shift 2 ;;
+    --base) BASE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+# category  source-name  minimum-domains
+LISTS=(
+  "adult    porn-only     10000"
+  "gambling gambling-only 1000"
+  "social   social-only   500"
+)
+
+mkdir -p "$DIR"
+chmod 755 "$DIR"
+TMP="$(mktemp -d "$DIR/.update.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+failed=0
+for entry in "${LISTS[@]}"; do
+  read -r category source minimum <<<"$entry"
+  out="$TMP/$category.txt"
+  if ! curl -fsSL --proto '=https' --max-time 120 --max-filesize 67108864 \
+      -o "$out" "$BASE/$source/hosts"; then
+    echo "mofaam-update-lists: $category: download failed, keeping the old list" >&2
+    failed=1
+    continue
+  fi
+  count="$(grep -cE '^0\.0\.0\.0[[:space:]]+[A-Za-z0-9._-]+' "$out" || true)"
+  if (( count < minimum )); then
+    echo "mofaam-update-lists: $category: only $count domains (expected $minimum+), keeping the old list" >&2
+    failed=1
+    continue
+  fi
+  chmod 644 "$out"
+  mv -f "$out" "$DIR/$category.txt"   # atomic on the same file system
+  echo "mofaam-update-lists: $category: $count domains"
+done
+exit "$failed"
