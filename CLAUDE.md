@@ -20,7 +20,7 @@ If a request conflicts with these docs, stop and say so before you write code. W
 
 ## Saving context
 
-- Start from `docs/PROGRESS.md`. Don't re-read code or git history to work out the project state.
+- Start from `docs/PROGRESS.md` (local only, gitignored). Don't re-read code or git history to work out the project state.
 - Read only the files and doc sections the task needs.
 - Before ending a milestone, update `docs/PROGRESS.md` (see the `build-feature` skill).
 
