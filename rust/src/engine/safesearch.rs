@@ -4,7 +4,7 @@
 //! filter off.
 
 use super::categories::ADULT;
-use super::matcher::normalize_host;
+use super::matcher::{domain_matches, normalize_host};
 use crate::domain::{Policy, Target};
 
 pub const GOOGLE_SAFE: &str = "forcesafesearch.google.com";
@@ -44,6 +44,40 @@ const FIXED: &[(&str, &str)] = &[
     ("duckduckgo.com", DUCKDUCKGO_SAFE),
     ("www.duckduckgo.com", DUCKDUCKGO_SAFE),
 ];
+
+/// Search engines whose SafeSearch can't be forced through DNS. While the
+/// adult category is on they are blocked, with their subdomains, so an
+/// unfiltered image search isn't one click away (decision 2026-12-14).
+/// Blocking a whole domain also blocks its other services (Yandex Mail).
+pub const UNSAFE_SEARCH: &[&str] = &[
+    "yandex.com",
+    "yandex.ru",
+    "yandex.by",
+    "yandex.kz",
+    "yandex.ua",
+    "yandex.com.tr",
+    "ya.ru",
+    "search.brave.com",
+    "startpage.com",
+    "ecosia.org",
+    "search.yahoo.com",
+    "search.aol.com",
+    "qwant.com",
+    "yep.com",
+    "mojeek.com",
+    "presearch.com",
+    "ask.com",
+    "baidu.com",
+    "sogou.com",
+    "so.com",
+    "seznam.cz",
+    "naver.com",
+];
+
+/// True for a search engine that must be blocked while SafeSearch is on.
+pub fn is_unsafe_search(host: &str) -> bool {
+    UNSAFE_SEARCH.iter().any(|d| domain_matches(d, host))
+}
 
 /// The safe server a search host must be sent to, if any.
 pub fn safe_search_target(host: &str) -> Option<&'static str> {
@@ -93,6 +127,28 @@ mod tests {
             "i.ytimg.com",
         ] {
             assert_eq!(safe_search_target(h), None, "{h}");
+        }
+    }
+
+    #[test]
+    fn unsafe_search_engines() {
+        for h in [
+            "yandex.ru",
+            "images.yandex.com",
+            "search.brave.com",
+            "www.startpage.com",
+            "images.search.yahoo.com",
+        ] {
+            assert!(is_unsafe_search(h), "{h}");
+        }
+        for h in [
+            "brave.com",
+            "yahoo.com",
+            "mail.yahoo.com",
+            "www.google.com",
+            "notyandex.ru",
+        ] {
+            assert!(!is_unsafe_search(h), "{h}");
         }
     }
 
