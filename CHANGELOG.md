@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/AzerChakir/MOFAAM-App/compare/mofaam-v1.0.0...mofaam-v1.1.0) (2026-12-14)
+
+
+### Features
+
+* **core:** block search engines without SafeSearch while adult is on ([261d9a2](https://github.com/AzerChakir/MOFAAM-App/commit/261d9a29b0d83d21067179686c04b662690a83bbb322e6b99f5da498e602dc64))
+* **core:** block search engines without SafeSearch while adult is on ([8d60b3a](https://github.com/AzerChakir/MOFAAM-App/commit/8d60b3a82cd37bf38b41f0830b8e140d4b7687c02f843364fa4129cd02e6c64b))
+
 ## 1.0.0 (2026-12-11)
 
 
