@@ -87,3 +87,6 @@ platforms/linux/debian/files
 *.sqlite
 *.log
 /tmp/
+
+# Built packages (platforms/linux/build-deb.sh)
+/dist/

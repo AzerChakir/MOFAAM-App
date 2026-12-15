@@ -46,9 +46,14 @@ jobs:
         if: steps.pkg.outputs.ok == 'true'
         with:
           channel: stable
+      - name: Install Linux desktop build tools
+        if: steps.pkg.outputs.ok == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev
       - name: Build .deb
         if: steps.pkg.outputs.ok == 'true'
-        run: platforms/linux/build-deb.sh
+        run: platforms/linux/build-deb.sh --version "${TAG#v}"
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
       - name: Attach to release
         if: steps.pkg.outputs.ok == 'true'
         env:

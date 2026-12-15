@@ -1,0 +1,18 @@
+#!/bin/sh
+# MOFAAM: enable and start the service and the weekly list update.
+set -e
+
+if [ "$1" = "configure" ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  if [ -n "$2" ]; then
+    # Upgrade: restart on the new binary. A running session is kept (it is
+    # in the database).
+    systemctl restart mofaamd.service || true
+  else
+    systemctl enable --now mofaamd.service || true
+  fi
+  systemctl enable --now mofaam-update-lists.timer || true
+  # Download the category lists now, in the background (needs the network).
+  systemctl start --no-block mofaam-update-lists.service || true
+fi
+exit 0

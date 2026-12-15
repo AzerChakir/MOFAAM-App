@@ -1,0 +1,12 @@
+#!/bin/sh
+# MOFAAM: purge removes the database and lists (N4: nothing left behind).
+# The nftables table belongs to the daemon and is gone once it stops.
+set -e
+
+if [ "$1" = "purge" ]; then
+  rm -rf /var/lib/mofaam
+fi
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

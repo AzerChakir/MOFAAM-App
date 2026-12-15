@@ -28,6 +28,7 @@ On a device where the protected person is an admin (root or sudo), **no software
 | Detection gap | Proc connector reports exec after start, so an app can run for a few ms | Acceptable for v1. fanotify in v2 denies before start. |
 | Distros | Assumes systemd and nftables | Ubuntu and Debian first. Others are unsupported in v1. **[REVIEW]** Fedora too? |
 | Packaging | Flatpak and Snap can't install root services | .deb (and later .rpm) only |
+| Uninstall during a lock | Root can run `apt remove mofaam` | L2, refused (R17): the package's `prerm` runs `mofaamd --check-locked`, which reads the database, so stopping the daemon first doesn't help. Way out: the emergency exit, or `sudo mofaamd --recover` (logged). Root can still delete the files by hand or use `dpkg --force-all`: accepted (L2/L3), the same as editing the database |
 | Containers and VMs | Apps inside a VM or container use their own network stack | Accepted (L3) |
 | Killing the daemon | Root can `kill -9` `mofaamd` or its `nft` child; the owned table goes with it (by design, N3) | L2, slowed: the daemon re-applies within 5 s after its child dies, systemd `Restart=always` restarts the daemon (M6/M7). `nft flush ruleset` and `nft delete table` can't remove the owned table |
 | Browser DoH set by hand | A user can turn on DoH in browser settings | Closed for the providers browsers offer (M3: names blocked, their IPs rejected on 443). A custom DoH URL on an unknown server still works: **L1 gap until M4** browser policies turn DoH off |

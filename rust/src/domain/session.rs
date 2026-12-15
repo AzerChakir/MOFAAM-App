@@ -124,6 +124,17 @@ impl Session {
     pub fn ends_at(&self) -> i64 {
         self.started_at + self.duration_s as i64
     }
+
+    /// R17: the package may not be removed while this session runs. True
+    /// for a Locked session (also while its emergency exit is pending) that
+    /// has time left. Time doesn't count while the daemon is stopped, so
+    /// stopping it first doesn't unlock removal.
+    pub fn blocks_uninstall(&self) -> bool {
+        matches!(
+            self.state,
+            SessionState::Locked | SessionState::EmergencyExitPending
+        ) && self.remaining_s() > 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -421,6 +432,34 @@ mod tests {
         let clock = ManualClock::new(1_000_000);
         let mgr = SessionManager::new(clock.clone(), SessionConfig::default());
         (clock, mgr, StdRng::seed_from_u64(7))
+    }
+
+    #[test]
+    fn only_running_locked_sessions_block_uninstall() {
+        let mut s = Session {
+            id: Some(1),
+            blocklist_id: 1,
+            started_at: 0,
+            duration_s: 3600,
+            elapsed_s: 10,
+            lock_level: LockLevel::Locked,
+            state: SessionState::Locked,
+            exit_requested_at_s: None,
+        };
+        assert!(s.blocks_uninstall());
+        s.state = SessionState::EmergencyExitPending;
+        assert!(s.blocks_uninstall());
+        s.elapsed_s = 3600;
+        assert!(!s.blocks_uninstall());
+        s.elapsed_s = 10;
+        for state in [
+            SessionState::Active,
+            SessionState::Completed,
+            SessionState::EmergencyExited,
+        ] {
+            s.state = state;
+            assert!(!s.blocks_uninstall());
+        }
     }
 
     #[test]
