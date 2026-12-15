@@ -4,13 +4,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::LockLevel;
+use crate::domain::{Blocklist, BlocklistKind, LockLevel, Target};
+use crate::stats::DayStats;
 
 pub mod methods {
     pub const STATUS: &str = "status";
     pub const START_SESSION: &str = "start_session";
     pub const STOP_SESSION: &str = "stop_session";
     pub const REQUEST_EMERGENCY_EXIT: &str = "request_emergency_exit";
+    pub const LIST_BLOCKLISTS: &str = "list_blocklists";
+    pub const ADD_RULE: &str = "add_rule";
+    pub const REMOVE_RULE: &str = "remove_rule";
+    pub const STATS: &str = "stats";
 }
 
 /// Error codes a client can rely on.
@@ -128,6 +133,56 @@ pub enum ChallengeResult {
     Waiting { remaining_s: u64 },
 }
 
+/// One blocklist for `list_blocklists`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlocklistView {
+    #[serde(flatten)]
+    pub list: Blocklist,
+    /// Lock level of the running session that uses this list, if any.
+    /// At `friction` or `locked`, rules can only be added (R13).
+    pub session_lock: Option<LockLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListBlocklistsResult {
+    pub blocklists: Vec<BlocklistView>,
+    /// Categories a rule can name, such as `adult`.
+    pub categories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddRuleParams {
+    /// Blocklist name. Created if it doesn't exist.
+    pub blocklist: String,
+    /// Kind of a new blocklist (default `session`). Ignored for an existing one.
+    #[serde(default)]
+    pub kind: Option<BlocklistKind>,
+    pub target: Target,
+    #[serde(default)]
+    pub exception: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveRuleParams {
+    pub rule_id: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsParams {
+    /// How many days, ending today (default 7, at most 366).
+    #[serde(default = "default_days")]
+    pub days: u32,
+}
+
+fn default_days() -> u32 {
+    7
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsResult {
+    pub days: Vec<DayStats>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +201,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.lock_level, LockLevel::Friction);
+    }
+
+    #[test]
+    fn add_rule_params_shape() {
+        let p: AddRuleParams = serde_json::from_str(
+            r#"{"blocklist":"Social","target":{"type":"domain","value":"reddit.com"}}"#,
+        )
+        .unwrap();
+        assert_eq!(p.target, Target::Domain("reddit.com".into()));
+        assert!(!p.exception);
+        assert_eq!(p.kind, None);
+        let s: StatsParams = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.days, 7);
+    }
+
+    #[test]
+    fn blocklist_view_is_flat() {
+        let v = serde_json::to_value(BlocklistView {
+            list: Blocklist {
+                id: 1,
+                name: "S".into(),
+                kind: BlocklistKind::Session,
+                rules: vec![],
+            },
+            session_lock: Some(LockLevel::Locked),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"id":1,"name":"S","kind":"session","rules":[],"session_lock":"locked"})
+        );
     }
 
     #[test]

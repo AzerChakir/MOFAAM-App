@@ -8,5 +8,6 @@ pub mod api;
 pub mod clock;
 pub mod domain;
 pub mod engine;
+pub mod stats;
 pub mod storage;
 pub mod text;
