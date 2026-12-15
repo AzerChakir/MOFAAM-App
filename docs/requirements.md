@@ -76,3 +76,4 @@ MOFAAM helps people focus and protects them from harmful digital habits (adult c
 | 2026-12-11 | During any blocklist: DoH server names blocked, HTTPS (TCP/UDP 443) to known DoH IPs rejected | Closes the "DoH set by hand" L1 gap for the providers browsers offer |
 | 2026-12-11 | Blocked-site IP set: addresses learned from DNS, rejected for 5 min; an address seen for an allowed name is never blocked | Closes the DNS-cache gap without breaking other sites on shared CDNs |
 | 2026-12-14 | With the adult category on, search engines without enforceable SafeSearch are blocked (`engine::safesearch::UNSAFE_SEARCH`), including their other services | An unfiltered image search is the easiest way around adult blocking; Google, Bing and DuckDuckGo still work |
+| 2026-12-15 | Build the Flutter UI (M7) before browser policies, app blocking and locks (M4 to M6); the `.deb` comes with it | The user wants a usable app first; the daemon already blocks sites and categories |

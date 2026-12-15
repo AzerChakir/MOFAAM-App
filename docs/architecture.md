@@ -136,6 +136,13 @@ Rules for the core:
 4. Crash safety (N3): the DNS filter starts before any redirect, and the redirect is only applied after the filter answers a self-check (the canary). While the redirect is on, the daemon checks the filter every 5 s and removes the redirect if it stops answering. The `inet mofaam` table has the nftables `owner` flag: the kernel deletes it when its owner's netlink socket closes. The owner is an `nft -i` child reading from a pipe held by `mofaamd`, so if the daemon dies (even `kill -9`) the pipe closes, `nft` exits and DNS goes back to normal. Owned tables also can't be deleted by other processes, and `nft flush ruleset` skips them. Needs kernel 5.12+ and nft 1.0+ (Ubuntu 22.04+, Debian 12+). At startup a leftover plain `mofaam` table is deleted.
 5. Development: `mofaamd --no-nft --dns-port N --upstream ADDR` runs the filter alone, as a normal user (`dev-run.sh`). `integration.sh` tests the real redirect as root, in CI or a container only.
 
+### 6.4 Flutter app (`app/`)
+- Runs as the normal user and only sends requests to the daemon socket (one connection per request). `MOFAAM_SOCKET` overrides the path for development.
+- Screens: Focus (start a session, countdown, end it through the challenge; a Locked session only offers the emergency exit), Blocklists (lists, rules, add and remove), Statistics (focus time and blocked attempts per day, 7 or 30 days, with a table view).
+- The daemon decides every refusal (R13). The app only greys out what the daemon would refuse and shows the daemon's message.
+- Challenge input accepts typing only: pasting and multi-character inserts are rejected, and the challenge text can't be selected or copied.
+- Layers: `lib/daemon/` (socket client and models), `lib/state/` (one `ChangeNotifier`, status polled each second), `lib/screens/`, `lib/widgets/`, `lib/theme/`. Widget tests use an in-memory fake daemon (`test/fake_client.dart`).
+
 ## 7. Packaging (Linux)
 - A `.deb` installs the daemon binary, systemd unit, Flutter app bundle, native-messaging host manifest and default blocklists.
 - `prerm` refuses removal while a session is `Locked`.

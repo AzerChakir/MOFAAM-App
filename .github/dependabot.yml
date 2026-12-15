@@ -12,12 +12,12 @@ updates:
     directory: /
     schedule: { interval: weekly }
     commit-message: { prefix: "build(deps)" }
-  # Enable these once the folders have code (the manifests don't exist yet,
+  - package-ecosystem: pub
+    directory: /app
+    schedule: { interval: weekly }
+    commit-message: { prefix: "build(deps)" }
+  # Enable this once the folder has code (the manifest doesn't exist yet,
   # so Dependabot would fail every week):
-  # - package-ecosystem: pub
-  #   directory: /app
-  #   schedule: { interval: weekly }
-  #   commit-message: { prefix: "build(deps)" }
   # - package-ecosystem: npm
   #   directory: /browser-extension
   #   schedule: { interval: weekly }
