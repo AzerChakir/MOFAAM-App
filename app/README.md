@@ -4,7 +4,9 @@ The window you use to start focus sessions, edit blocklists and see your statist
 It never blocks anything itself: it sends requests to the `mofaamd` daemon over
 `/run/mofaam.sock`.
 
-## Run it against a dev daemon (changes nothing on your system)
+Quickest way: see `docs/LOCAL-TESTING.md` (F5 in VS Code, or `scripts/dev-daemon.sh --fresh` then `scripts/run-app.sh`).
+
+## Run it against a dev daemon by hand (changes nothing on your system)
 
 ```sh
 # 1. In the repo root: a daemon with no firewall, its own socket and database

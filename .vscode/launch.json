@@ -1,0 +1,37 @@
+{
+  // Run and Debug panel (Ctrl+Shift+D) → pick a configuration → F5.
+  // Needs the Flutter extension (Dart-Code.flutter).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "MOFAAM app + dev daemon",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "app",
+      "deviceId": "linux",
+      "env": { "MOFAAM_SOCKET": "/tmp/mofaam-dev/mofaam.sock" },
+      "preLaunchTask": "MOFAAM: Dev daemon"
+    },
+    {
+      "name": "MOFAAM app only (daemon already running)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "app",
+      "deviceId": "linux",
+      "env": { "MOFAAM_SOCKET": "/tmp/mofaam-dev/mofaam.sock" }
+    },
+    {
+      "name": "MOFAAM app (release mode)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "app",
+      "deviceId": "linux",
+      "flutterMode": "release",
+      "env": { "MOFAAM_SOCKET": "/tmp/mofaam-dev/mofaam.sock" },
+      "preLaunchTask": "MOFAAM: Dev daemon"
+    }
+  ]
+}

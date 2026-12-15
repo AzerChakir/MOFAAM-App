@@ -1,0 +1,65 @@
+{
+  // Run with Ctrl+Shift+P → "Tasks: Run Task", or Ctrl+Shift+B for the
+  // default build task. Everything here is safe on your machine.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "MOFAAM: Quick test",
+      "detail": "Rust + daemon end-to-end + Flutter, like CI (2-4 min)",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/quick-test.sh",
+      "group": { "kind": "test", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "MOFAAM: Quick test + package",
+      "detail": "Also builds the .deb and tests it in Docker (before a release)",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/quick-test.sh --package",
+      "group": "test",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "MOFAAM: Dev daemon",
+      "detail": "Safe daemon (no firewall) in /tmp/mofaam-dev; stop with the trash icon",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/dev-daemon.sh",
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": {
+        "owner": "mofaamd",
+        "pattern": { "regexp": "^mofaamd: (could not .*)$", "message": 1 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "^Dev daemon:",
+          "endsPattern": "^mofaamd: listening on"
+        }
+      }
+    },
+    {
+      "label": "MOFAAM: Dev daemon (fresh, demo lists)",
+      "detail": "Empty database plus two demo lists",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/dev-daemon.sh --fresh",
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": {
+        "owner": "mofaamd",
+        "pattern": { "regexp": "^mofaamd: (could not .*)$", "message": 1 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "^Dev daemon:",
+          "endsPattern": "^mofaamd: listening on"
+        }
+      }
+    },
+    {
+      "label": "MOFAAM: Build .deb",
+      "type": "shell",
+      "command": "${workspaceFolder}/platforms/linux/build-deb.sh",
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

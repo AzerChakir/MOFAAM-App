@@ -59,6 +59,7 @@ I'm directing the work and I don't want to learn every technology in depth. So:
 - After a blocking feature, list how a user could get around it and whether `docs/platform-limitations.md` accepts that gap (use the `bypass-review` skill).
 - Explain new concepts in one or two sentences, not a lecture.
 - Keep changes small enough to test in one go.
+- I use VS Code and test locally before every release (`docs/LOCAL-TESTING.md`). When a change adds a feature, update `scripts/quick-test.sh`, the dev scripts and that guide's manual checks so I can see and try it in the app.
 
 ## Git and CI
 
