@@ -112,7 +112,8 @@ Rules for the core:
 ### 6.1 IPC
 - Unix socket `/run/mofaam.sock`, newline-delimited JSON, `{ "id", "method", "params" }`.
 - The daemon identifies the caller with `SO_PEERCRED` (uid, pid).
-- Methods: `status`, `list_blocklists`, `upsert_rule`, `start_session`, `stop_session`, `request_emergency_exit`, `stats`. Milestone 1 implements `status`, `start_session`, `stop_session` and `request_emergency_exit`. Protocol types live in `rust/src/api/`.
+- Methods: `status`, `start_session`, `stop_session`, `request_emergency_exit`, `list_blocklists`, `add_rule`, `remove_rule`, `stats`. Protocol types live in `rust/src/api/`.
+- `list_blocklists` returns every list with its rules (rule ids), the running session's lock level on the list it uses (`session_lock`) and the known categories. `add_rule {blocklist, kind?, target, exception?}` creates the list if needed; `remove_rule {rule_id}`. Weakening a list (removing a block rule, adding an exception) is refused while its session is at Friction or Locked (`domain::edit`, R13). `stats {days}` returns per local day: focus seconds (sessions started that day) and blocked attempts, total and per blocklist (R22). The DNS filter counts a blocked host at most once a minute and saves only the blocklist name and a count (N1).
 - Responses are `{ "id", "result" }` or `{ "id", "error": { "code", "message" } }`. `start_session` creates the named blocklist if it doesn't exist. Its optional `block_domains` list adds domain rules first (always allowed: it only adds blocks). CLI: `mofaamctl start ... --block DOMAIN`.
 - Challenges: `stop_session` (Friction) and `request_emergency_exit` return `{ "outcome": "challenge", "text" }`; the client calls again with `params.response`. The emergency exit first returns `{ "outcome": "waiting", "remaining_s" }` until the delay is over.
 - CLI client: `mofaamctl` (`platforms/linux/mofaamctl/`).

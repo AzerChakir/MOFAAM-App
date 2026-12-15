@@ -216,5 +216,38 @@ printf '0.0.0.0 social-test.example\n' >"$LISTS/social.txt"
 sleep 11
 grep -q "social 1" "$LOG" && pass "a changed list is reloaded without restart" || fail "no reload"
 
+echo "11. Rules and statistics for the app (M7)"
+run add --blocklist Social --domain Reddit.com
+[[ $CODE -eq 0 && "$OUT" == *"block domain reddit.com"* ]] && pass "add a domain rule" || fail "add: $OUT"
+run add --blocklist Social --category Social
+[[ $CODE -eq 0 && "$OUT" == *"block category social"* ]] && pass "add a category rule" || fail "add cat: $OUT"
+run add --blocklist Social --domain "bad domain!"
+[[ $CODE -eq 1 && "$OUT" == *"doesn't look like a website"* ]] && pass "invalid domain refused" || fail "$OUT"
+run lists
+[[ $CODE -eq 0 && "$OUT" == *"Social (session)"* && "$OUT" == *"Categories: adult, gambling, social"* ]] \
+  && pass "lists shows the list and categories" || fail "lists: $OUT"
+RID="$(grep -Eo '#[0-9]+ +block domain reddit.com' <<<"$OUT" | grep -Eo '[0-9]+' | head -1)"
+run start --blocklist Social --minutes 30 --lock friction
+[[ $CODE -eq 0 ]] || fail "start: $OUT"
+run lists
+[[ "$OUT" == *"Social (session) · session running, lock: friction"* ]] && pass "lists shows the running lock" || fail "$OUT"
+run remove "$RID"
+[[ $CODE -eq 1 && "$OUT" == *"You chose to protect this time"* ]] && pass "removing a rule refused under friction" || fail "remove: $OUT"
+run add --blocklist Social --domain old.reddit.com --exception
+[[ $CODE -eq 1 ]] && pass "adding an exception refused under friction" || fail "exception: $OUT"
+run add --blocklist Social --domain x.com
+[[ $CODE -eq 0 ]] && pass "adding a rule allowed under friction" || fail "add during: $OUT"
+[[ "$(dq x.com)" == "0.0.0.0" ]] && pass "a rule added during the session blocks at once" || fail "x.com: $(dq x.com)"
+[[ "$(dq www.reddit.com)" == "0.0.0.0" ]] && pass "blocked attempt" || fail "reddit"
+sleep 6
+set +e; OUT="$(ctl stop </dev/null 2>&1)"; set -e
+run stop --response "$(challenge_from "$OUT")"
+[[ $CODE -eq 0 ]] || fail "stop: $OUT"
+run remove "$RID"
+[[ $CODE -eq 0 && "$OUT" == *"Rule removed."* && "$OUT" != *"reddit.com"* ]] && pass "rule removed after the session" || fail "remove after: $OUT"
+run stats --days 3
+[[ $CODE -eq 0 && $(wc -l <<<"$OUT") -eq 3 && "$(tail -1 <<<"$OUT")" =~ blocked\ [1-9] ]] \
+  && pass "stats: 3 days, blocked attempts counted today" || fail "stats: $OUT"
+
 echo
 echo "All $PASS checks passed."

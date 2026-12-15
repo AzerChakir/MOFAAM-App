@@ -182,6 +182,37 @@ impl Storage {
         })
     }
 
+    /// Every blocklist with its rules, by name.
+    pub fn all_blocklists(&self) -> Result<Vec<Blocklist>> {
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM blocklist ORDER BY name COLLATE NOCASE")?
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        ids.into_iter().map(|id| self.load_blocklist(id)).collect()
+    }
+
+    /// The blocklist id a rule belongs to.
+    pub fn rule_blocklist(&self, rule_id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT blocklist_id FROM rule WHERE id = ?1",
+                [rule_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| StorageError::NotFound(format!("rule {rule_id}")))
+    }
+
+    pub fn remove_rule(&self, rule_id: i64) -> Result<()> {
+        // app_identity goes with it (ON DELETE CASCADE).
+        self.conn
+            .execute("DELETE FROM app_identity WHERE rule_id = ?1", [rule_id])?;
+        self.conn
+            .execute("DELETE FROM rule WHERE id = ?1", [rule_id])?;
+        Ok(())
+    }
+
     pub fn always_on_blocklists(&self) -> Result<Vec<Blocklist>> {
         let ids: Vec<i64> = self
             .conn
@@ -276,6 +307,52 @@ impl Storage {
             params![ts, kind.as_str(), target],
         )?;
         Ok(())
+    }
+
+    /// Records `count` events at once (blocked attempts are counted in
+    /// memory and saved every few seconds).
+    pub fn record_events(
+        &self,
+        ts: i64,
+        kind: EventKind,
+        target: Option<&str>,
+        count: u64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO event (ts, kind, target_hash, count) VALUES (?1, ?2, ?3, ?4)",
+            params![ts, kind.as_str(), target, count as i64],
+        )?;
+        Ok(())
+    }
+
+    /// (ts, target, count) of the events of one kind since `ts`.
+    pub fn events_since(
+        &self,
+        kind: EventKind,
+        since: i64,
+    ) -> Result<Vec<(i64, Option<String>, u64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, target_hash, count FROM event WHERE kind = ?1 AND ts >= ?2 ORDER BY ts",
+        )?;
+        let rows = stmt
+            .query_map(params![kind.as_str(), since], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?.max(0) as u64))
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// (started_at, elapsed seconds) of the sessions started since `ts`.
+    pub fn session_times_since(&self, since: i64) -> Result<Vec<(i64, u64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT started_at, elapsed_monotonic_s FROM session WHERE started_at >= ?1",
+        )?;
+        let rows = stmt
+            .query_map([since], |r| {
+                Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     pub fn count_events(&self, kind: EventKind) -> Result<i64> {
@@ -417,6 +494,37 @@ mod tests {
         sess.elapsed_s = 10;
         assert!(!s.save_session(&sess).unwrap());
         assert_eq!(s.running_session().unwrap(), None);
+    }
+
+    #[test]
+    fn list_remove_rules_and_stats_queries() {
+        let mut s = Storage::open_in_memory().unwrap();
+        let b = s.ensure_blocklist("b", BlocklistKind::Session).unwrap();
+        let a = s.ensure_blocklist("A", BlocklistKind::AlwaysOn).unwrap();
+        let r = s
+            .add_rule(b, &Rule::block(Target::Domain("x.com".into())))
+            .unwrap();
+        let names: Vec<String> = s
+            .all_blocklists()
+            .unwrap()
+            .into_iter()
+            .map(|l| l.name)
+            .collect();
+        assert_eq!(names, vec!["A", "b"]);
+        assert_eq!(s.rule_blocklist(r).unwrap(), b);
+        s.remove_rule(r).unwrap();
+        assert!(s.load_blocklist(b).unwrap().rules.is_empty());
+        assert!(s.rule_blocklist(r).is_err());
+        let _ = a;
+        s.record_events(100, EventKind::BlockedSite, Some("b"), 3)
+            .unwrap();
+        s.record_events(10, EventKind::BlockedSite, Some("b"), 1)
+            .unwrap();
+        assert_eq!(
+            s.events_since(EventKind::BlockedSite, 50).unwrap(),
+            vec![(100, Some("b".to_string()), 3)]
+        );
+        assert_eq!(s.count_events(EventKind::BlockedSite).unwrap(), 4);
     }
 
     #[test]

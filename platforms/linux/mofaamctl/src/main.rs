@@ -4,8 +4,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
-use mofaam_core::api::{methods, ApiError, ChallengeResult, Request, Response, StatusResult};
+use mofaam_core::api::{
+    methods, ApiError, BlocklistView, ChallengeResult, ListBlocklistsResult, Request, Response,
+    StatsResult, StatusResult,
+};
 use mofaam_core::domain::LockLevel;
+use mofaam_core::domain::Target;
 use mofaam_core::text::format_duration;
 use serde_json::{json, Value};
 
@@ -22,6 +26,11 @@ Commands:
                                adult also turns on SafeSearch)
   stop [--response TEXT]
   emergency-exit [--response TEXT]
+  lists                 (blocklists and their rules, with rule numbers)
+  add --blocklist NAME (--domain D | --category C | --url PATTERN)
+      [--exception] [--always-on]
+  remove RULE_NUMBER    (refused while the list's session is at friction or locked)
+  stats [--days N]
 
 Without --response, stop and emergency-exit show the text to type and
 read your answer from the keyboard.";
@@ -105,6 +114,85 @@ fn run() -> Result<(), Fail> {
             let response = take_opt(&mut args, "--response")?;
             no_extra(&args)?;
             challenge_flow(&mut client, methods::REQUEST_EMERGENCY_EXIT, response)
+        }
+        "lists" => {
+            no_extra(&args)?;
+            let v = client.call(methods::LIST_BLOCKLISTS, Value::Null)?;
+            let r: ListBlocklistsResult =
+                serde_json::from_value(v).map_err(|e| Fail::Io(format!("bad reply: {e}")))?;
+            if r.blocklists.is_empty() {
+                println!("No blocklists yet.");
+            }
+            for l in &r.blocklists {
+                print_list(l);
+            }
+            println!("Categories: {}", r.categories.join(", "));
+            Ok(())
+        }
+        "add" => {
+            let blocklist = take_opt(&mut args, "--blocklist")?
+                .ok_or_else(|| Fail::Usage("add needs --blocklist".into()))?;
+            let exception = take_flag(&mut args, "--exception");
+            let always_on = take_flag(&mut args, "--always-on");
+            let target = match (
+                take_opt(&mut args, "--domain")?,
+                take_opt(&mut args, "--category")?,
+                take_opt(&mut args, "--url")?,
+            ) {
+                (Some(d), None, None) => Target::Domain(d),
+                (None, Some(c), None) => Target::Category(c),
+                (None, None, Some(u)) => Target::UrlPattern(u),
+                _ => {
+                    return Err(Fail::Usage(
+                        "add needs exactly one of --domain, --category or --url".into(),
+                    ))
+                }
+            };
+            no_extra(&args)?;
+            let mut p = json!({ "blocklist": blocklist, "target": target, "exception": exception });
+            if always_on {
+                p["kind"] = json!("always_on");
+            }
+            let v = client.call(methods::ADD_RULE, p)?;
+            let l: BlocklistView =
+                serde_json::from_value(v).map_err(|e| Fail::Io(format!("bad reply: {e}")))?;
+            print_list(&l);
+            Ok(())
+        }
+        "remove" => {
+            let id: i64 = args
+                .first()
+                .and_then(|a| a.parse().ok())
+                .ok_or_else(|| Fail::Usage("remove needs a rule number (see `lists`)".into()))?;
+            args.remove(0);
+            no_extra(&args)?;
+            let v = client.call(methods::REMOVE_RULE, json!({ "rule_id": id }))?;
+            let l: BlocklistView =
+                serde_json::from_value(v).map_err(|e| Fail::Io(format!("bad reply: {e}")))?;
+            println!("Rule removed.");
+            print_list(&l);
+            Ok(())
+        }
+        "stats" => {
+            let days: u32 = match take_opt(&mut args, "--days")? {
+                None => 7,
+                Some(d) => d
+                    .parse()
+                    .map_err(|_| Fail::Usage("--days must be a whole number".into()))?,
+            };
+            no_extra(&args)?;
+            let v = client.call(methods::STATS, json!({ "days": days }))?;
+            let r: StatsResult =
+                serde_json::from_value(v).map_err(|e| Fail::Io(format!("bad reply: {e}")))?;
+            for d in r.days {
+                println!(
+                    "{}  focus {:>8}  blocked {}",
+                    d.date,
+                    format_duration(d.focus_s),
+                    d.blocked
+                );
+            }
+            Ok(())
         }
         other => Err(Fail::Usage(format!("unknown command: {other}"))),
     }
@@ -226,6 +314,36 @@ impl Client {
             (Some(v), None) => Ok(v),
             (None, None) => Ok(Value::Null),
         }
+    }
+}
+
+fn print_list(l: &BlocklistView) {
+    let lock = match l.session_lock {
+        Some(lv) => format!(" · session running, lock: {}", lv.as_str()),
+        None => String::new(),
+    };
+    println!("{} ({}){lock}", l.list.name, l.list.kind.as_str());
+    if l.list.rules.is_empty() {
+        println!("  (no rules)");
+    }
+    for r in &l.list.rules {
+        println!(
+            "  #{:<4} {}{} {}",
+            r.id.unwrap_or_default(),
+            if r.exception { "allow " } else { "block " },
+            r.target.type_name(),
+            r.target.display_value()
+        );
+    }
+}
+
+fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
+    match args.iter().position(|a| a == name) {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
     }
 }
 

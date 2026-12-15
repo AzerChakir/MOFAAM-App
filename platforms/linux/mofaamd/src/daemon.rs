@@ -2,14 +2,16 @@
 //! IPC messages, the session manager and storage.
 
 use mofaam_core::api::{
-    codes, methods, ApiError, ChallengeParams, ChallengeResult, Request, Response, SessionStatus,
-    StartSessionParams, StatusResult,
+    codes, methods, AddRuleParams, ApiError, BlocklistView, ChallengeParams, ChallengeResult,
+    ListBlocklistsResult, RemoveRuleParams, Request, Response, SessionStatus, StartSessionParams,
+    StatsParams, StatsResult, StatusResult,
 };
 use mofaam_core::clock::{Clock, SystemClock};
+use mofaam_core::domain::edit::{may_add, may_remove};
 use mofaam_core::domain::session::{
     EmergencyOutcome, SessionConfig, SessionError, SessionManager, StopOutcome,
 };
-use mofaam_core::domain::{BlocklistKind, Policy, Rule, Session, Target};
+use mofaam_core::domain::{Blocklist, BlocklistKind, LockLevel, Policy, Rule, Session, Target};
 use mofaam_core::engine::matcher::valid_domain;
 use mofaam_core::engine::{known_category, KNOWN_CATEGORIES};
 use mofaam_core::storage::{EventKind, Storage, StorageError};
@@ -121,6 +123,16 @@ impl Daemon {
     /// Saves the running session's progress. If the database says it was
     /// ended elsewhere (root recovery command), the daemon lets it go.
     pub fn persist(&mut self) {
+        // Blocked attempts are counted in memory by the DNS filter.
+        let now = self.wall.wall_unix();
+        for (list, n) in self.enforce.take_block_counts() {
+            if let Err(e) = self
+                .storage
+                .record_events(now, EventKind::BlockedSite, Some(&list), n)
+            {
+                log(&format!("could not save blocked attempts: {e}"));
+            }
+        }
         let Some(s) = self.sessions.current().cloned() else {
             return;
         };
@@ -151,6 +163,10 @@ impl Daemon {
             methods::REQUEST_EMERGENCY_EXIT => {
                 params(&req).and_then(|p| self.emergency_exit(p, peer))
             }
+            methods::LIST_BLOCKLISTS => self.list_blocklists(),
+            methods::ADD_RULE => params(&req).and_then(|p| self.add_rule(p, peer)),
+            methods::REMOVE_RULE => params(&req).and_then(|p| self.remove_rule(p, peer)),
+            methods::STATS => params(&req).and_then(|p| self.stats(p)),
             other => Err(ApiError::new(
                 codes::UNKNOWN_METHOD,
                 format!("Unknown method \"{other}\"."),
@@ -247,6 +263,111 @@ impl Daemon {
         self.status()
     }
 
+    /// Lock level of the running session if it uses this blocklist.
+    fn lock_of(&self, blocklist_id: i64) -> Option<LockLevel> {
+        self.sessions
+            .current()
+            .filter(|s| s.blocklist_id == blocklist_id)
+            .map(|s| s.lock_level)
+    }
+
+    fn view(&self, list: Blocklist) -> BlocklistView {
+        let session_lock = self.lock_of(list.id);
+        BlocklistView { list, session_lock }
+    }
+
+    fn list_blocklists(&self) -> Result<Value, ApiError> {
+        let lists = self.storage.all_blocklists().map_err(internal)?;
+        to_value(ListBlocklistsResult {
+            blocklists: lists.into_iter().map(|l| self.view(l)).collect(),
+            categories: KNOWN_CATEGORIES.iter().map(|c| c.to_string()).collect(),
+        })
+    }
+
+    fn add_rule(&mut self, p: AddRuleParams, peer: Peer) -> Result<Value, ApiError> {
+        let name = p.blocklist.trim();
+        if name.is_empty() {
+            return Err(ApiError::new(
+                codes::INVALID_PARAMS,
+                "Choose a blocklist name.",
+            ));
+        }
+        let target = valid_target(p.target)?;
+        let rule = Rule {
+            id: None,
+            target,
+            exception: p.exception,
+        };
+        let id = self
+            .storage
+            .ensure_blocklist(name, p.kind.unwrap_or(BlocklistKind::Session))
+            .map_err(internal)?;
+        let existing = self.storage.load_blocklist(id).map_err(internal)?;
+        let duplicate = existing
+            .rules
+            .iter()
+            .any(|r| r.target == rule.target && r.exception == rule.exception);
+        if !duplicate {
+            if !may_add(&rule, self.lock_of(id)) {
+                return Err(protected_list());
+            }
+            self.storage.add_rule(id, &rule).map_err(internal)?;
+            log(&format!(
+                "uid {} added a {} {} rule to \"{name}\"",
+                peer.uid,
+                if rule.exception { "exception" } else { "block" },
+                rule.target.type_name()
+            ));
+            self.policy_built = false;
+        }
+        let list = self.storage.load_blocklist(id).map_err(internal)?;
+        to_value(self.view(list))
+    }
+
+    fn remove_rule(&mut self, p: RemoveRuleParams, peer: Peer) -> Result<Value, ApiError> {
+        let not_found =
+            || ApiError::new(codes::INVALID_PARAMS, "That rule doesn't exist any more.");
+        let id = self
+            .storage
+            .rule_blocklist(p.rule_id)
+            .map_err(|_| not_found())?;
+        let list = self.storage.load_blocklist(id).map_err(internal)?;
+        let rule = list
+            .rules
+            .iter()
+            .find(|r| r.id == Some(p.rule_id))
+            .ok_or_else(not_found)?;
+        if !may_remove(rule, self.lock_of(id)) {
+            return Err(protected_list());
+        }
+        self.storage.remove_rule(p.rule_id).map_err(internal)?;
+        log(&format!(
+            "uid {} removed a {} rule from \"{}\"",
+            peer.uid,
+            rule.target.type_name(),
+            list.name
+        ));
+        self.policy_built = false;
+        let list = self.storage.load_blocklist(id).map_err(internal)?;
+        to_value(self.view(list))
+    }
+
+    fn stats(&self, p: StatsParams) -> Result<Value, ApiError> {
+        let days = p.days.clamp(1, 366);
+        let now = self.wall.wall_unix();
+        let offset = local_utc_offset(now);
+        // One extra day covers any time zone.
+        let since = now - (i64::from(days) + 1) * 86_400;
+        let sessions = self.storage.session_times_since(since).map_err(internal)?;
+        let blocked = self
+            .storage
+            .events_since(EventKind::BlockedSite, since)
+            .map_err(internal)?;
+        to_value(StatsResult {
+            days: mofaam_core::stats::build(days, now, offset, &sessions, &blocked),
+        })
+    }
+
     fn stop(&mut self, p: ChallengeParams, peer: Peer) -> Result<Value, ApiError> {
         match self
             .sessions
@@ -297,6 +418,63 @@ impl Daemon {
             }
         }
     }
+}
+
+/// Checks and normalizes the target of a new rule.
+fn valid_target(t: Target) -> Result<Target, ApiError> {
+    let bad = |m: String| Err(ApiError::new(codes::INVALID_PARAMS, m));
+    match t {
+        Target::Domain(d) => match valid_domain(&d) {
+            Some(v) => Ok(Target::Domain(v)),
+            None => bad(format!(
+                "\"{d}\" doesn't look like a website address, such as example.com."
+            )),
+        },
+        Target::Category(c) => match known_category(&c) {
+            Some(k) => Ok(Target::Category(k.to_string())),
+            None => bad(format!(
+                "\"{c}\" isn't a category. Choose from: {}.",
+                KNOWN_CATEGORIES.join(", ")
+            )),
+        },
+        Target::UrlPattern(u) => {
+            let u = u.trim().to_string();
+            if u.is_empty() || u.len() > 2048 || u.contains(char::is_whitespace) {
+                bad("Type a web address pattern such as youtube.com/shorts/*.".into())
+            } else {
+                Ok(Target::UrlPattern(u))
+            }
+        }
+        Target::App(a) => {
+            if a.exe_path.is_none()
+                && a.sha256.is_none()
+                && a.flatpak_id.is_none()
+                && a.snap_name.is_none()
+            {
+                bad("Choose an app.".into())
+            } else {
+                Ok(Target::App(a))
+            }
+        }
+    }
+}
+
+fn protected_list() -> ApiError {
+    ApiError::new(
+        codes::LOCKED,
+        "You chose to protect this time. You can add rules to this list now, and loosen it after the session.",
+    )
+}
+
+/// The local time zone's offset from UTC in seconds, at `ts`.
+fn local_utc_offset(ts: i64) -> i64 {
+    let t = ts as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: localtime_r only writes into `tm`, which we own.
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return 0;
+    }
+    tm.tm_gmtoff
 }
 
 fn params<T: DeserializeOwned>(req: &Request) -> Result<T, ApiError> {

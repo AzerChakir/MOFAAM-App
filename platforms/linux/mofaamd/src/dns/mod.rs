@@ -21,7 +21,11 @@ use std::time::{Duration, Instant};
 
 use mofaam_core::domain::Policy;
 use mofaam_core::engine::doh::is_doh_domain;
-use mofaam_core::engine::{dns_verdict, CategoryLists, DnsVerdict, IpLearner, DOH_CANARY};
+use std::collections::HashMap;
+
+use mofaam_core::engine::{
+    dns_verdict, evaluate, CategoryLists, Decision, DnsVerdict, IpLearner, Request, DOH_CANARY,
+};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
 use crate::daemon::log;
@@ -53,6 +57,11 @@ pub struct Filter {
     learning: AtomicBool,
     learner: Mutex<IpLearner>,
     ip_changes: Mutex<Vec<IpChange>>,
+    /// Blocked attempts per blocklist name, not yet saved.
+    block_counts: Mutex<HashMap<String, u64>>,
+    /// Host → when it was last counted. A page load asks for the same
+    /// name many times (A, AAAA, retries); it counts once a minute.
+    last_counted: Mutex<HashMap<String, u64>>,
     started: Instant,
     /// Off in development (`--no-nft`): marking needs CAP_NET_ADMIN, and
     /// without a redirect there is no loop to avoid.
@@ -69,6 +78,8 @@ impl Filter {
             learning: AtomicBool::new(false),
             learner: Mutex::new(IpLearner::default()),
             ip_changes: Mutex::new(Vec::new()),
+            block_counts: Mutex::new(HashMap::new()),
+            last_counted: Mutex::new(HashMap::new()),
             started: Instant::now(),
             mark,
             inflight: AtomicUsize::new(0),
@@ -113,6 +124,29 @@ impl Filter {
     pub fn forget_learned(&self) {
         let removed = lock(&self.learner).drain_blocked(self.now());
         lock(&self.ip_changes).extend(removed.into_iter().map(IpChange::Remove));
+    }
+
+    /// Blocked attempts per blocklist name since the last call.
+    pub fn take_block_counts(&self) -> Vec<(String, u64)> {
+        lock(&self.block_counts).drain().collect()
+    }
+
+    /// Counts one blocked attempt (at most once a minute per host). Only
+    /// the blocklist name and a count are kept, never the host (N1).
+    fn count_block(&self, host: &str, list: Option<String>) {
+        let Some(list) = list else { return };
+        let now = self.now();
+        {
+            let mut seen = lock(&self.last_counted);
+            if seen.get(host).is_some_and(|t| now < t + 60) {
+                return;
+            }
+            if seen.len() >= 10_000 {
+                seen.retain(|_, t| now < *t + 60);
+            }
+            seen.insert(host.to_string(), now);
+        }
+        *lock(&self.block_counts).entry(list).or_insert(0) += 1;
     }
 
     /// The IP set changes collected since the last call.
@@ -274,13 +308,24 @@ impl Filter {
         let Some(q) = packet::parse_query(msg) else {
             return packet::formerr(msg);
         };
-        let verdict = {
+        let (verdict, blocked_by) = {
             let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
             let cats = self.categories.read().unwrap_or_else(|p| p.into_inner());
-            dns_verdict(&policy, &q.name, &*cats)
+            let v = dns_verdict(&policy, &q.name, &*cats);
+            // Which blocklist blocked it, for the statistics. DoH servers
+            // and search engines without SafeSearch aren't counted.
+            let by = match v {
+                DnsVerdict::Block => match evaluate(&policy, Request::Domain(&q.name), &*cats) {
+                    Decision::Block(r) => Some(r.blocklist_name),
+                    _ => None,
+                },
+                _ => None,
+            };
+            (v, by)
         };
         match verdict {
             DnsVerdict::Block => {
+                self.count_block(&q.name, blocked_by);
                 self.learn_later(&q.name);
                 Some(packet::blocked_answer(msg, &q))
             }

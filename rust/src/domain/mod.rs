@@ -1,5 +1,6 @@
 //! Domain types: rules, blocklists, sessions and the merged policy.
 
+pub mod edit;
 pub mod policy;
 pub mod rule;
 pub mod session;

@@ -68,6 +68,11 @@ impl Enforcement {
             .unwrap_or_else(|e| e.into_inner()) = p;
     }
 
+    /// Blocked attempts per blocklist name since the last call.
+    pub fn take_block_counts(&self) -> Vec<(String, u64)> {
+        self.filter.take_block_counts()
+    }
+
     pub fn sync(&mut self) {
         let Some(nft) = &mut self.nft else { return };
         let now = Instant::now();
