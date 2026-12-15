@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MOFAAM
+GenericName=Focus and blocking
+Comment=Block distractions and protect your focus time
+Exec=mofaam
+Icon=mofaam
+Terminal=false
+Categories=Utility;
+Keywords=focus;block;productivity;
+StartupWMClass=dev.mofaam.mofaam

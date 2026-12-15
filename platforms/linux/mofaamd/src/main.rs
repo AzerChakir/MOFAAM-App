@@ -49,6 +49,7 @@ const USAGE: &str = "\
 Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]...
                [--lists-dir DIR] [--no-nft]
        mofaamd --recover [--db PATH]
+       mofaamd --check-locked [--db PATH]
 
   --socket PATH    Unix socket to listen on (default /run/mofaam.sock)
   --db PATH        SQLite database (default /var/lib/mofaam/mofaam.db)
@@ -60,12 +61,15 @@ Usage: mofaamd [--socket PATH] [--db PATH] [--dns-port N] [--upstream ADDR]...
   --no-nft         Development: run the DNS filter without the nftables
                    redirect. Needs no root and changes nothing on the system.
   --recover        Root recovery: end every running session, including
-                   locked ones, record it in the event log, and exit.";
+                   locked ones, record it in the event log, and exit.
+  --check-locked   Exit 0 if a locked session is running (the package's
+                   removal script uses it, R17), 1 if not. Changes nothing.";
 
 struct Args {
     socket: PathBuf,
     db: PathBuf,
     recover: bool,
+    check_locked: bool,
     dns_port: u16,
     upstreams: Vec<SocketAddr>,
     no_nft: bool,
@@ -77,6 +81,7 @@ fn parse_args() -> Result<Args, String> {
         socket: DEFAULT_SOCKET.into(),
         db: DEFAULT_DB.into(),
         recover: false,
+        check_locked: false,
         dns_port: DEFAULT_DNS_PORT,
         upstreams: Vec::new(),
         no_nft: false,
@@ -88,6 +93,7 @@ fn parse_args() -> Result<Args, String> {
             "--socket" => args.socket = it.next().ok_or("--socket needs a path")?.into(),
             "--db" => args.db = it.next().ok_or("--db needs a path")?.into(),
             "--recover" => args.recover = true,
+            "--check-locked" => args.check_locked = true,
             "--no-nft" => args.no_nft = true,
             "--lists-dir" => args.lists_dir = it.next().ok_or("--lists-dir needs a folder")?.into(),
             "--dns-port" => {
@@ -120,6 +126,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.check_locked {
+        return check_locked(&args.db);
+    }
     let result = if args.recover {
         recover(&args.db)
     } else {
@@ -165,6 +174,30 @@ fn recover(db: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     println!("Ended {n} running session(s). This was recorded in the event log.");
     Ok(())
+}
+
+/// R17 check for the package's removal script. Reads the database only,
+/// so it gives the same answer whether or not the daemon is running.
+/// Exit 0: a locked session is running. 1: none. 2: the check failed.
+fn check_locked(db: &Path) -> ExitCode {
+    if !db.exists() {
+        return ExitCode::from(1);
+    }
+    let session = Storage::open(db).and_then(|s| s.running_session());
+    match session {
+        Ok(Some(s)) if s.blocks_uninstall() => {
+            println!(
+                "A locked session is running ({} left).",
+                mofaam_core::text::format_duration(s.remaining_s())
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(_) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("mofaamd: can't read {}: {e}", db.display());
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn session_config() -> SessionConfig {

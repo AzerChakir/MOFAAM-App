@@ -144,8 +144,12 @@ Rules for the core:
 - Layers: `lib/daemon/` (socket client and models), `lib/state/` (one `ChangeNotifier`, status polled each second), `lib/screens/`, `lib/widgets/`, `lib/theme/`. Widget tests use an in-memory fake daemon (`test/fake_client.dart`).
 
 ## 7. Packaging (Linux)
-- A `.deb` installs the daemon binary, systemd unit, Flutter app bundle, native-messaging host manifest and default blocklists.
-- `prerm` refuses removal while a session is `Locked`.
+- `platforms/linux/build-deb.sh` builds `dist/mofaam_<version>_<arch>.deb` (amd64 or arm64). The release workflow runs it on each release and attaches the file.
+- Contents: `/usr/bin/mofaamd`, `mofaamctl`, `mofaam-update-lists`; the Flutter bundle in `/usr/lib/mofaam/app/` with `/usr/bin/mofaam` pointing to it; a desktop entry and icon; `mofaamd.service` (`Restart=always`, `StateDirectory=mofaam`) and the list-update service and weekly timer in `/lib/systemd/system/`. Package files: `platforms/linux/debian/`.
+- `postinst` enables and starts `mofaamd.service` and the timer, and starts the first list download in the background. An upgrade restarts the daemon; a running session is kept.
+- `prerm` refuses removal while `mofaamd --check-locked` reports a Locked session with time left (R17), and names the way out. `postrm purge` deletes `/var/lib/mofaam` (N4). The nftables table needs no cleanup: it dies with the daemon.
+- Later: the native-messaging host manifest (M4) and default blocklists.
+- `platforms/linux/tests/deb-test.sh` installs, checks and removes the package inside a throwaway container.
 - Flatpak and Snap aren't possible for the daemon, because they can't install a root system service.
 
 ## 8. Later platforms (for orientation only)

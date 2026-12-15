@@ -1,0 +1,18 @@
+#!/bin/sh
+# MOFAAM: refuse removal during a locked session (R17), then stop the service.
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+  if [ -x /usr/bin/mofaamd ] && /usr/bin/mofaamd --check-locked >/dev/null 2>&1; then
+    echo "MOFAAM: you chose to protect this time, so MOFAAM can't be removed" >&2
+    echo "until the locked session ends. Check it with: mofaamctl status" >&2
+    echo "Way out: use the emergency exit in the app, or as a last resort" >&2
+    echo "run 'sudo mofaamd --recover' (it is logged), then remove again." >&2
+    exit 1
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl disable --now mofaam-update-lists.timer >/dev/null 2>&1 || true
+    systemctl disable --now mofaamd.service >/dev/null 2>&1 || true
+  fi
+fi
+exit 0

@@ -1,0 +1,14 @@
+Package: mofaam
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: MOFAAM <noreply@mofaam.invalid>
+Section: utils
+Priority: optional
+Depends: nftables (>= 1.0), curl, ca-certificates, systemd, libgtk-3-0 | libgtk-3-0t64
+Installed-Size: @SIZE@
+Homepage: https://github.com/AzerChakir/MOFAAM-App
+Description: Focus and blocking app that is hard to bypass
+ MOFAAM blocks websites and categories (adult, gambling, social) during
+ focus sessions or always, with lock levels that make it hard to give up
+ early. A root service (mofaamd) does the blocking through a local DNS
+ filter and an nftables table; the desktop app only sends it requests.
