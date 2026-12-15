@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.2.0](https://github.com/AzerChakir/MOFAAM-App/compare/mofaam-v1.1.0...mofaam-v1.2.0) (2026-12-15)
+
+
+### Features
+
+* **app:** add the Flutter app with focus, blocklists and statistics ([2a48ec7](https://github.com/AzerChakir/MOFAAM-App/commit/2a48ec7d5e565bf76830dc54f8237e0bb82c74d2679c63724da3d61c1b32692a))
+* **app:** add the Flutter app with focus, blocklists and statistics ([865887f](https://github.com/AzerChakir/MOFAAM-App/commit/865887fb9f8071bad44d67f2854bc85957481e78c10a8245b4bca0289c70fe3b))
+* **linux:** add blocklist, rule and stats requests for the app ([7e3ec60](https://github.com/AzerChakir/MOFAAM-App/commit/7e3ec600d4dbf11ac6900ce6a890dab0ced96426a5571aec68465d2f623d7e51))
+* **linux:** add blocklist, rule and stats requests for the app ([c4a3883](https://github.com/AzerChakir/MOFAAM-App/commit/c4a38838544630068da220f94ee26f2ed42b88dd25a1afb406692d06fb11f7bf))
+* **linux:** package MOFAAM as a .deb ([3b646c5](https://github.com/AzerChakir/MOFAAM-App/commit/3b646c5ef3021cb8f063c0227a1826ba85a370cadd560c7e246051fc929b6f9c))
+* **linux:** package MOFAAM as a .deb ([b2409ed](https://github.com/AzerChakir/MOFAAM-App/commit/b2409ed837e6de65d5fb47a6e222e820e3f267117b18a80bc68f0ed75317972e))
+
+
+### Bug Fixes
+
+* **app:** accept Dart 3.13 and newer ([58e98d8](https://github.com/AzerChakir/MOFAAM-App/commit/58e98d8dd3092e527a868bc559dcabd630e8751e7a69d2682762ffde6ac48111))
+* **app:** accept Dart 3.13 and newer so slightly older Flutter installs work ([0a21c2b](https://github.com/AzerChakir/MOFAAM-App/commit/0a21c2b9d54e7326db1cbcf83e11dfbf34a9abae2fa605339e8d6efa1a51f9f4))
+
 ## [1.1.0](https://github.com/AzerChakir/MOFAAM-App/compare/mofaam-v1.0.0...mofaam-v1.1.0) (2026-12-14)
 
 
