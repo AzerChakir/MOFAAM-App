@@ -10,6 +10,7 @@ Thumbs.db
 !.vscode/settings.json
 !.vscode/extensions.json
 !.vscode/launch.json
+!.vscode/tasks.json
 
 # ---------- Claude Code ----------
 # Shared project config (CLAUDE.md, .claude/settings.json, .claude/skills/) IS committed.

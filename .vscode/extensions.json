@@ -1,0 +1,11 @@
+{
+  // VS Code offers to install these when you open the folder.
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "Dart-Code.flutter",
+    "Dart-Code.dart-code",
+    "tamasfe.even-better-toml",
+    "timonwong.shellcheck",
+    "github.vscode-github-actions"
+  ]
+}
